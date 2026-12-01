@@ -77,10 +77,13 @@ function KinerjaBody({ months, updatedAt }: { months: NkoMonth[]; updatedAt?: Da
   useEffect(() => {
     if (loc.hash === '#analisa-nko') { const t = setTimeout(() => document.getElementById('analisa-nko')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350); return () => clearTimeout(t); }
   }, [loc.hash, loc.key]);
-  const [perBulan, setPerBulan] = useState(latest.monthNo);
   const [showComp, setShowComp] = useState(false);
   const m = months.find((x) => x.monthNo === sel) ?? latest;
-  const mb = months.find((x) => x.monthNo === perBulan) ?? latest;
+  // "DATA PER BULAN" memakai bulan yang SAMA dengan picker utama (satu
+  // sumber kebenaran) — sebelumnya punya state sendiri (perBulan) sehingga
+  // picker utama diubah ke OKT tapi bagian bawah tetap menampilkan NOVEMBER
+  // (audit 2026-12-01). Kedua MonthChips di halaman ini mengikat `sel`.
+  const mb = m;
   const counts = statusCounts(m);
   const t = useChartTheme();
 
@@ -225,7 +228,7 @@ function KinerjaBody({ months, updatedAt }: { months: NkoMonth[]; updatedAt?: Da
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="h-section">Data Per Bulan — {MONTHS_LONG[mb.monthNo - 1]} (tab {mb.tab})</h3>
-          <MonthChips months={months} value={perBulan} onChange={setPerBulan} />
+          <MonthChips months={months} value={sel} onChange={setSel} />
         </div>
         <KpiTable month={mb} showComponents={false} />
       </Card>

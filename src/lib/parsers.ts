@@ -391,10 +391,16 @@ export interface RekapGangguanRow {
 }
 /* ============================================================
  * PENTANAHAN TOWER (NEW SRINTAMI) — sheet "REKAP PENGUKURAN PENTANAHAN UPT BKU"
- * ASESMEN PENTANAHAN <tahun>: header baris 0 (23 kolom): No | PHT | Lokasi |
- * Tanggal | Upt | Ultg | Alat | Grounding | Leg A–D | Direct Gr Nilai |
- * Pspt Gr Nilai | Dalam Gr Nilai | Luar Gr Nilai | Nilai Max | Kondisi |
- * Tahanan | RE | Resistivitas | Rekomendasi | Terpasang.
+ * ASESMEN PENTANAHAN <tahun>: header baris 0. LAYOUT BERUBAH ANTAR TAHUN —
+ * kolom dicari dari nama header (lihat parsePentanahanAsesmen), BUKAN indeks
+ * hardcode. 2025 (23 kolom): No | PHT | Lokasi | Tanggal | Upt | Ultg |
+ * Alat | Grounding | Leg A–D | Direct Gr Nilai | Pspt Gr Nilai |
+ * Dalam Gr Nilai | Luar Gr Nilai | Nilai Max | Kondisi | Tahanan | RE |
+ * Resistivitas | Rekomendasi | Terpasang. 2026 (25 kolom): + Soil
+ * Resistivity, Nilai Pentanahan, Jarak antar pasak (sebelum "Direct Gr
+ * Nilai") → Nilai Max/Kondisi/Rekomendasi bergeser +3 kolom, dan kolom
+ * Terpasang HILANG. Bila tahun baru menambah/menghapus kolom lagi, parser
+ * tetap jalan selama nama header di atas masih ada.
  * REALISASI <tahun>: tabel kanan, header baris 1 (PENANGGUNG JAWAB F | PHT G |
  * TARGET H | KONDISI I | PERSENTASE K), sub-header baris 2 (BAIK I | BURUK J),
  * data dari baris 3, baris TOTAL (G='TOTAL'). Sisi kiri adalah pivot — diabaikan.
@@ -474,18 +480,41 @@ export interface PentanahanRawRow {
 
 export function parsePentanahanAsesmen(grid: Grid): PentanahanRawRow[] {
   const out: PentanahanRawRow[] = [];
+  // Kolom dicari dari HEADER baris 0 (bukan indeks hardcode) — layout
+  // ASESMEN BERUBAH antar tahun dan indeks hardcode 2025 membuat 2026
+  // terbaca 0 tower (audit 2026-12-01): 2026 menambah 3 kolom baru
+  // (Soil Resistivity, Nilai Pentanahan, Jarak antar pasak) sebelum
+  // "Direct Gr Nilai" sehingga Nilai Max 16→19, Kondisi 17→20,
+  // Rekomendasi 21→24, dan kolom Terpasang HILANG — parser lama membaca
+  // Kondisi dari kolom "Dalam Gr Nilai" ("-") sehingga filter BAIK/BURUK
+  // membuang SEMUA 2.423 baris 2026. Bila header tidak ditemukan (layout
+  // lama/berubah lagi), dipakai indeks fallback 2025.
+  const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ');
+  const H = (grid[0] || []).map((c) => norm(String(c ?? '')));
+  const col = (name: string, fallback: number) => {
+    const i = H.indexOf(name);
+    return i >= 0 ? i : fallback;
+  };
+  const C = {
+    pht: col('PHT', 1), lokasi: col('LOKASI', 2), tanggal: col('TANGGAL', 3),
+    ultg: col('ULTG', 5), alat: col('ALAT', 6),
+    legA: col('LEG A', 8), legB: col('LEG B', 9), legC: col('LEG C', 10), legD: col('LEG D', 11),
+    nilaiMax: col('NILAI MAX', 16), kondisi: col('KONDISI', 17),
+    rekomendasi: col('REKOMENDASI', 21), terpasang: col('TERPASANG', 22),
+  };
+  const hasTerpasang = H.indexOf('TERPASANG') >= 0;
   for (let k = 1; k < grid.length; k++) {
     const r = grid[k];
-    if (r.length < 23 || !cell(r, 1)) continue;
-    const lokasi = cell(r, 2).replace(/\s+/g, ' ');
+    if (r.length < 23 || !cell(r, C.pht)) continue;
+    const lokasi = cell(r, C.lokasi).replace(/\s+/g, ' ');
     out.push({
-      key: k, pht: dispPht(cell(r, 1)), phtKey: canonPht(cell(r, 1)), lokasi,
+      key: k, pht: dispPht(cell(r, C.pht)), phtKey: canonPht(cell(r, C.pht)), lokasi,
       lokasiKey: lokasi.toUpperCase(),
-      tanggalRaw: cell(r, 3), tanggal: parseDate(cell(r, 3)),
-      ultg: cell(r, 5).toUpperCase(), alat: cell(r, 6).toUpperCase(),
-      legA: num(cell(r, 8)), legB: num(cell(r, 9)), legC: num(cell(r, 10)), legD: num(cell(r, 11)),
-      nilaiMax: num(cell(r, 16)), kondisiSheet: cell(r, 17).toUpperCase(),
-      rekomendasi: cell(r, 21).toUpperCase(), terpasang: cell(r, 22).toUpperCase(),
+      tanggalRaw: cell(r, C.tanggal), tanggal: parseDate(cell(r, C.tanggal)),
+      ultg: cell(r, C.ultg).toUpperCase(), alat: cell(r, C.alat).toUpperCase(),
+      legA: num(cell(r, C.legA)), legB: num(cell(r, C.legB)), legC: num(cell(r, C.legC)), legD: num(cell(r, C.legD)),
+      nilaiMax: num(cell(r, C.nilaiMax)), kondisiSheet: cell(r, C.kondisi).toUpperCase(),
+      rekomendasi: cell(r, C.rekomendasi).toUpperCase(), terpasang: hasTerpasang ? cell(r, C.terpasang).toUpperCase() : '',
     });
   }
   return out;
