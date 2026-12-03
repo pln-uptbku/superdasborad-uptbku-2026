@@ -186,6 +186,10 @@ export default function AiAssistant() {
   // (kartu ULTG di Beranda hampir tertutup penuh), sel tabel, legenda
   // grafik, dan selector "Bandingkan dengan" — maskot kini 56px dan
   // tombol bisa disembunyikan total (ikon kecil 40px untuk membuka lagi).
+  // Tindak lanjut verifikasi produksi PR #22 (2026-12-03): pill
+  // "Tanya Data UPT" + maskot masih ~230px lebar dan tetap mengambang
+  // di atas konten pojok kanan bawah — pill dihapus, tombol kini
+  // maskot saja (56px).
   const [hidden, setHidden] = useState<boolean>(() => {
     try { return localStorage.getItem('upt-assistant-hidden') === '1'; } catch { return false; }
   });
@@ -215,10 +219,6 @@ export default function AiAssistant() {
             title="Tanya Data UPT"
             className="flex items-center gap-2"
           >
-            <span className="hidden sm:inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold text-white shadow-lg"
-              style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}>
-              Tanya Data UPT
-            </span>
             <span className="relative inline-flex rounded-full shadow-lg ring-2 ring-white/70" style={{ background: '#0B2340' }}>
               <Mascot size={56} working={loading} />
               <span className="absolute bottom-0.5 right-0.5 block w-3.5 h-3.5 rounded-full bg-green-500 ring-2 ring-white" title="Online (demo)" />
