@@ -181,6 +181,19 @@ function Body({ data }: { data: PentanahanData }) {
             <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ id: 'ringkasan', label: '📊 Ringkasan' }, { id: 'detail', label: '📋 Detail Pengukuran' }, { id: 'jadwal', label: `🗓️ Jadwal ${year}` }]} />
           </div>
         } />
+      {y && y.total === 0 && (
+        <Card>
+          <div className="h-title">Belum ada data pengukuran {year}</div>
+          <div className="text-sm t-muted mt-2">
+            Tab ASESMEN PENTANAHAN {year} belum berisi pengukuran (0 tower terukur
+            {y.target ? <> dari target {fmtNum(y.target)} tower</> : ''}). Periksa tab
+            ASESMEN PENTANAHAN {year} di sheet “REKAP PENGUKURAN PENTANAHAN UPT BKU” —
+            bila pengukuran sudah diinput, tekan Refresh Data. Bila tab ASESMEN tahun
+            ini memakai nama/kolom yang berbeda, beri tahu pengembang agar parser
+            disesuaikan (parser membaca kolom dari nama header, bukan posisi tetap).
+          </div>
+        </Card>
+      )}
       {y && (
         <Card>
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
