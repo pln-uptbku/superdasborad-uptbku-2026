@@ -184,12 +184,14 @@ export default function AiAssistant() {
   // Tombol mengambang bisa DICIUTKAN (tombol ×) — pilihan tersimpan di
   // perangkat. Audit 2026-12-01: maskot 168px + pill menutupi kartu KPI
   // (kartu ULTG di Beranda hampir tertutup penuh), sel tabel, legenda
-  // grafik, dan selector "Bandingkan dengan" — maskot kini 56px dan
-  // tombol bisa disembunyikan total (ikon kecil 40px untuk membuka lagi).
+  // grafik, dan selector "Bandingkan dengan" — maskot diperkecil ke 56px
+  // dan tombol bisa disembunyikan total (ikon kecil 40px untuk membuka lagi).
   // Tindak lanjut verifikasi produksi PR #22 (2026-12-03): pill
   // "Tanya Data UPT" + maskot masih ~230px lebar dan tetap mengambang
   // di atas konten pojok kanan bawah — pill dihapus, tombol kini
-  // maskot saja (56px).
+  // maskot saja (56px). PR #24 (2026-12-03, atas permintaan user):
+  // maskot diperbesar sedikit ke 72px, ikon buka saat tersembunyi
+  // diperbesar ke 56px; panel chat naik mengikuti (bottom 100px).
   const [hidden, setHidden] = useState<boolean>(() => {
     try { return localStorage.getItem('upt-assistant-hidden') === '1'; } catch { return false; }
   });
@@ -198,17 +200,17 @@ export default function AiAssistant() {
 
   return (
     <>
-      {/* Tombol mengambang — kanan bawah, maskot 56px, tidak menutupi konten. */}
+      {/* Tombol mengambang — kanan bawah, maskot 72px, tidak menutupi konten. */}
       {hidden ? (
         <button
           type="button"
           onClick={showFab}
           aria-label="Tampilkan Asisten AI"
           title="Tampilkan Asisten AI — Tanya Data UPT"
-          className="fixed bottom-4 right-4 z-40 inline-flex items-center justify-center w-10 h-10 rounded-full text-white shadow-lg"
+          className="fixed bottom-4 right-4 z-40 inline-flex items-center justify-center w-14 h-14 rounded-full text-white shadow-lg"
           style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}
         >
-          <Bot size={20} />
+          <Bot size={28} />
         </button>
       ) : (
         <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
@@ -220,7 +222,7 @@ export default function AiAssistant() {
             className="flex items-center gap-2"
           >
             <span className="relative inline-flex rounded-full shadow-lg ring-2 ring-white/70" style={{ background: '#0B2340' }}>
-              <Mascot size={56} working={loading} />
+              <Mascot size={72} working={loading} />
               <span className="absolute bottom-0.5 right-0.5 block w-3.5 h-3.5 rounded-full bg-green-500 ring-2 ring-white" title="Online (demo)" />
             </span>
           </button>
@@ -243,7 +245,7 @@ export default function AiAssistant() {
           aria-label="Tanya Data UPT"
           className="fixed z-[60] flex flex-col rounded-2xl shadow-2xl overflow-hidden"
           style={{
-            right: 12, bottom: 84, width: 'min(430px, calc(100vw - 24px))', height: 'min(560px, calc(100vh - 120px))',
+            right: 12, bottom: 100, width: 'min(430px, calc(100vw - 24px))', height: 'min(560px, calc(100vh - 120px))',
             background: 'var(--bg2)', border: '1px solid var(--card-border)',
           }}
         >
