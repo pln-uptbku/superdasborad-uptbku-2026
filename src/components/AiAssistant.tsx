@@ -10,7 +10,7 @@
 // memori perangkat (localStorage) + FAQ terverifikasi (faq-assistant.json).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { Bot, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { askAssistant, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, PAGE_CAPABILITIES, routeToPage, sendVote, subscribeAssistantContext, todayId } from '../lib/assistant';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
@@ -181,25 +181,61 @@ export default function AiAssistant() {
     });
   }
 
+  // Tombol mengambang bisa DICIUTKAN (tombol ×) — pilihan tersimpan di
+  // perangkat. Audit 2026-12-01: maskot 168px + pill menutupi kartu KPI
+  // (kartu ULTG di Beranda hampir tertutup penuh), sel tabel, legenda
+  // grafik, dan selector "Bandingkan dengan" — maskot kini 56px dan
+  // tombol bisa disembunyikan total (ikon kecil 40px untuk membuka lagi).
+  const [hidden, setHidden] = useState<boolean>(() => {
+    try { return localStorage.getItem('upt-assistant-hidden') === '1'; } catch { return false; }
+  });
+  const hideFab = () => { setHidden(true); try { localStorage.setItem('upt-assistant-hidden', '1'); } catch { /* abaikan */ } };
+  const showFab = () => { setHidden(false); try { localStorage.removeItem('upt-assistant-hidden'); } catch { /* abaikan */ } };
+
   return (
     <>
-      {/* Tombol mengambang — kanan bawah; maskot 3x (168px, dulu 56px). */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-label={open ? 'Tutup Asisten AI' : 'Buka Asisten AI — Tanya Data UPT'}
-        title="Tanya Data UPT"
-        className="fixed bottom-5 right-5 z-40 flex items-center gap-2"
-      >
-        <span className="hidden sm:inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold text-white shadow-lg"
-          style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}>
-          Tanya Data UPT
-        </span>
-        <span className="relative inline-flex rounded-full shadow-lg ring-2 ring-white/70" style={{ background: '#0B2340' }}>
-          <Mascot size={168} working={loading} />
-          <span className="absolute bottom-1 right-1 block w-5 h-5 rounded-full bg-green-500 ring-2 ring-white" title="Online (demo)" />
-        </span>
-      </button>
+      {/* Tombol mengambang — kanan bawah, maskot 56px, tidak menutupi konten. */}
+      {hidden ? (
+        <button
+          type="button"
+          onClick={showFab}
+          aria-label="Tampilkan Asisten AI"
+          title="Tampilkan Asisten AI — Tanya Data UPT"
+          className="fixed bottom-4 right-4 z-40 inline-flex items-center justify-center w-10 h-10 rounded-full text-white shadow-lg"
+          style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}
+        >
+          <Bot size={20} />
+        </button>
+      ) : (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={open ? 'Tutup Asisten AI' : 'Buka Asisten AI — Tanya Data UPT'}
+            title="Tanya Data UPT"
+            className="flex items-center gap-2"
+          >
+            <span className="hidden sm:inline-flex items-center rounded-full px-4 py-2.5 text-sm font-bold text-white shadow-lg"
+              style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}>
+              Tanya Data UPT
+            </span>
+            <span className="relative inline-flex rounded-full shadow-lg ring-2 ring-white/70" style={{ background: '#0B2340' }}>
+              <Mascot size={56} working={loading} />
+              <span className="absolute bottom-0.5 right-0.5 block w-3.5 h-3.5 rounded-full bg-green-500 ring-2 ring-white" title="Online (demo)" />
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={hideFab}
+            aria-label="Sembunyikan tombol asisten"
+            title="Sembunyikan tombol — klik ikon AI di pojok untuk menampilkan lagi"
+            className="absolute -top-2 -left-2 inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-bold shadow"
+            style={{ background: 'var(--bg2)', border: '1px solid var(--card-border)', color: 'var(--text)' }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {open && (
         <div
@@ -207,7 +243,7 @@ export default function AiAssistant() {
           aria-label="Tanya Data UPT"
           className="fixed z-[60] flex flex-col rounded-2xl shadow-2xl overflow-hidden"
           style={{
-            right: 12, bottom: 200, width: 'min(430px, calc(100vw - 24px))', height: 'min(560px, calc(100vh - 240px))',
+            right: 12, bottom: 84, width: 'min(430px, calc(100vw - 24px))', height: 'min(560px, calc(100vh - 120px))',
             background: 'var(--bg2)', border: '1px solid var(--card-border)',
           }}
         >
