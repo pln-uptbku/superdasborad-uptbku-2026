@@ -43,9 +43,11 @@ const NAV: NavItem[] = [
 function Sidebar({ open, onClose, collapsed }: { open: boolean; onClose: () => void; collapsed: boolean }) {
   const { dark, toggle } = useTheme();
   const { pathname } = useLocation();
-  // Grup NEW SRINTAMI (NS): terbuka secara default; otomatis terbuka saat
-  // halaman aktif adalah salah satu sub-tabnya (TEGAKAN / PENTANAHAN).
-  const [nsOpen, setNsOpen] = useState(true);
+  // Grup NEW SRINTAMI (NS): TERTUTUP secara default (PR #24, 2026-12-03,
+  // atas permintaan user — sub-halaman disembunyikan saat web dibuka);
+  // otomatis terbuka saat halaman aktif adalah salah satu sub-tabnya
+  // (TEGAKAN / PENTANAHAN).
+  const [nsOpen, setNsOpen] = useState(false);
   useEffect(() => {
     if (pathname === '/tegakan' || pathname === '/pentanahan') setNsOpen(true);
   }, [pathname]);
