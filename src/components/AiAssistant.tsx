@@ -11,10 +11,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bot, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { askAssistant, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { askAssistant, cannedGreeting, cannedThanks, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, isGreetingOnly, isThanksOnly, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
-import { clearMemory, loadMemory, popularQuestions, recordQA } from '../lib/assistant-memory';
+import { clearMemory, clearVisitorName, detectNameSet, isForgetName, loadMemory, loadVisitorName, popularQuestions, recordQA, saveVisitorName } from '../lib/assistant-memory';
 import type { MemoryEntry } from '../lib/assistant-memory';
 import Mascot from './Mascot';
 import AssistantGuide from './AssistantGuide';
@@ -77,6 +77,13 @@ export default function AiAssistant() {
   // Inkubasi 1 — memori perangkat + panel pemandu.
   const [showGuide, setShowGuide] = useState(false);
   const [memory, setMemory] = useState<MemoryEntry[]>(() => loadMemory());
+  // Bot-BISA — nama panggilan pengunjung (Memory perangkat, PR #26).
+  // Dimuat ulang tiap kali panel dibuka (nama bisa berubah di sesi ini).
+  const [visitorName, setVisitorName] = useState<string | null>(() => loadVisitorName());
+  // Nama yang sudah dilupakan: riwayat yang mengandungnya TIDAK dikirim
+  // ke LLM lagi (lupa yang sebenarnya, bukan cuma hapus simpanan).
+  const forgottenNames = useRef<Set<string>>(new Set());
+  useEffect(() => { if (open) setVisitorName(loadVisitorName()); }, [open]);
   const [faqPola, setFaqPola] = useState<string[]>([]);
   const [faqLoaded, setFaqLoaded] = useState(false);
   const [ctxVersion, setCtxVersion] = useState(0);
@@ -108,18 +115,55 @@ export default function AiAssistant() {
   async function send(text?: string) {
     const q = (text ?? input).trim();
     if (!q || loading) return;
+    setInput('');
+    // Bot-BISA — aksi lokal (tanpa LLM, tanpa konteks halaman): nama
+    // pengunjung + sapaan/basa-basi dijawab langsung di perangkat.
+    if (isForgetName(q)) {
+      const old = loadVisitorName();
+      clearVisitorName();
+      if (old) forgottenNames.current.add(old);
+      setVisitorName(null);
+      setMessages((m) => [...m,
+        { role: 'user', content: q },
+        { role: 'assistant', content: 'Baik, namamu sudah saya lupakan. Lain kali kenalan lagi ya!', local: true }]);
+      return;
+    }
+    const newName = detectNameSet(q);
+    if (newName) {
+      saveVisitorName(newName);
+      setVisitorName(newName);
+      setMessages((m) => [...m,
+        { role: 'user', content: q },
+        { role: 'assistant', content: `Halo ${newName}! Senang berkenalan. Ada yang BISA saya bantu?`, local: true }]);
+      return;
+    }
+    if (isGreetingOnly(q)) {
+      setMessages((m) => [...m,
+        { role: 'user', content: q },
+        { role: 'assistant', content: cannedGreeting(loadVisitorName()), local: true }]);
+      return;
+    }
+    if (isThanksOnly(q)) {
+      setMessages((m) => [...m,
+        { role: 'user', content: q },
+        { role: 'assistant', content: cannedThanks(loadVisitorName()), local: true }]);
+      return;
+    }
     if (!getAssistantContext(page)) {
       setMessages((m) => [...m,
         { role: 'user', content: q },
         { role: 'assistant', content: 'Data halaman ini belum dimuat — coba tekan Refresh Data, lalu tanya lagi.', error: true }]);
-      setInput('');
       return;
     }
     setMessages((m) => [...m, { role: 'user', content: q }]);
-    setInput('');
     setLoading(true);
     try {
-      const r = await askAssistant(q, messages);
+      // Riwayat yang dikirim ke LLM TIDAK memuat nama yang sudah dilupakan.
+      const forgotten = [...forgottenNames.current];
+      const hist = forgotten.length
+        ? messages.filter((m) => !forgotten.some((n) => m.content.includes(n)))
+        : messages;
+      const r = await askAssistant(q, hist);
       setMessages((m) => [...m, { role: 'assistant', content: r.answer, sources: r.sources, provider: r.provider, providerLabel: r.providerLabel, fromFaq: r.fromFaq, isGeneral: r.isGeneral, question: q }]);
       // Inkubasi 1 — catat di memori perangkat (jawaban error tidak dicatat).
       setMemory(recordQA({ q, a: r.answer, page, answered: !r.answer.includes('Tidak ada di data dashboard'), sources: r.sources, providerLabel: r.providerLabel, fromFaq: r.fromFaq }));
@@ -206,8 +250,8 @@ export default function AiAssistant() {
         <button
           type="button"
           onClick={showFab}
-          aria-label="Tampilkan Asisten AI"
-          title="Tampilkan Asisten AI — Tanya Data UPT"
+          aria-label="Tampilkan Bot-BISA"
+          title="Tampilkan Bot-BISA — Tanya Data UPT"
           className="fixed bottom-4 right-4 z-40 inline-flex items-center justify-center w-14 h-14 rounded-full text-white shadow-lg"
           style={{ background: 'linear-gradient(135deg,#0072CE,#00AEEF)' }}
         >
@@ -218,8 +262,8 @@ export default function AiAssistant() {
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            aria-label={open ? 'Tutup Asisten AI' : 'Buka Asisten AI — Tanya Data UPT'}
-            title="Tanya Data UPT"
+            aria-label={open ? 'Tutup Bot-BISA' : 'Buka Bot-BISA — Tanya Data UPT'}
+            title="Bot-BISA — Tanya Data UPT"
             className="flex items-center gap-2"
           >
             <span className="relative inline-flex rounded-full shadow-lg ring-2 ring-white/70" style={{ background: '#0B2340' }}>
@@ -243,7 +287,7 @@ export default function AiAssistant() {
       {open && (
         <div
           role="dialog"
-          aria-label="Tanya Data UPT"
+          aria-label="Bot-BISA"
           className="fixed z-[60] flex flex-col rounded-2xl shadow-2xl overflow-hidden"
           style={{
             right: 12, bottom: 100, width: 'min(430px, calc(100vw - 24px))', height: 'min(560px, calc(100vh - 120px))',
@@ -255,9 +299,9 @@ export default function AiAssistant() {
             style={{ background: 'linear-gradient(135deg,#0B2340,#0072CE)' }}>
             <Mascot size={64} working={loading} />
             <div className="min-w-0 flex-1 leading-tight">
-              <div className="font-extrabold text-sm">Tanya Data UPT</div>
+              <div className="font-extrabold text-sm">Bot-BISA</div>
               <div className="text-[11px] opacity-80">
-                {loading ? `Memikirkan jawaban… ${elapsed} dtk` : 'Asisten data dashboard · demo'}
+                {loading ? `Memikirkan jawaban… ${elapsed} dtk` : 'Bot Assistant UPT Bengkulu · demo'}
               </div>
             </div>
             <button type="button" onClick={() => setShowGuide((v) => !v)} aria-label="Apa saja yang bisa ditanyakan?" title="Apa saja yang bisa ditanyakan?" className="p-1 rounded-lg hover:bg-white/20">
@@ -279,8 +323,9 @@ export default function AiAssistant() {
             {messages.length === 0 && (
               <div className="text-xs t-muted leading-relaxed">
                 <p className="mb-2">
-                  Halo! Saya asisten data dashboard UPT Bengkulu (demo). Saya menjawab dari data yang tampil di
-                  halaman ini — lengkap dengan sumbernya — dan bisa juga menjawab pertanyaan umum (ditandai jelas).
+                  Halo{visitorName ? ` ${visitorName}` : ''}! Saya Bot-BISA, Bot Assistant UPT Bengkulu (demo).
+                  Saya menjawab dari data yang tampil di halaman ini — lengkap dengan sumbernya — dan bisa juga
+                  menjawab pertanyaan umum (ditandai jelas), bercanda, bahkan berpantun.
                   Ketuk <b>?</b> di atas untuk melihat semua yang bisa ditanyakan.
                 </p>
                 {suggestions.length > 0 && (
@@ -396,7 +441,7 @@ export default function AiAssistant() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') send(); }}
               maxLength={500}
-              placeholder="Tanya data halaman ini atau hal umum…"
+              placeholder="Tanya Bot-BISA — data halaman ini atau hal umum…"
               disabled={loading}
               className="flex-1 min-w-0 rounded-full px-3 py-2 text-sm outline-none"
               style={{ background: 'var(--bg)', border: '1px solid var(--card-border)', color: 'var(--text)' }}
@@ -410,7 +455,7 @@ export default function AiAssistant() {
           </div>
           <div className="shrink-0 px-3 pb-2 text-[10px] t-muted text-center">
             Demo — jawaban dashboard bersumber dari data halaman; jawaban umum ditandai jelas dan bisa salah.
-            <br />Jangan mengetik data pribadi.
+            <br />Jangan mengetik data pribadi selain nama panggilan (nama hanya tersimpan di perangkat ini).
           </div>
         </div>
       )}

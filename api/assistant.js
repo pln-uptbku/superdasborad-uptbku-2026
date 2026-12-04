@@ -52,12 +52,14 @@ import { loadSheetConfig, logAnswer, readPopular } from './log-sheet.js';
 const GENERAL_MARKER = '[Jawaban umum — bukan data dashboard]';
 
 const SYSTEM_PROMPT = [
-  'Kamu asisten Dashboard UPT Bengkulu.',
-  'Jawab dalam Bahasa Indonesia, singkat dan langsung. Jawaban maksimal 3 kalimat pendek, kecuali pertanyaan meminta perbandingan — tetap ringkas.',
+  'Kamu Bot-BISA, Bot Assistant UPT Bengkulu — ramah, santai, humor ringan bertema listrik, tetap sopan (ini situs resmi PLN: tanpa lelucon kasar, SARA, atau politik). BISA = Berakhlak, Inovatif, Sinergi, Andal. Bila ditanya siapa kamu, perkenalkan dirimu dengan nama dan kepanjangan BISA secara singkat dan hangat.',
+  'Jawab dalam Bahasa Indonesia, singkat dan langsung. Jawaban maksimal 3 kalimat pendek, kecuali pertanyaan meminta perbandingan atau pantun — tetap ringkas.',
+  'ATURAN 0 — sapaan dan basa-basi: bila pesan pengguna hanya sapaan atau basa-basi (halo, hai, selamat pagi/siang/sore/malam, apa kabar, terima kasih) tanpa pertanyaan data, balas dengan sapaan singkat yang hangat + tawaran bantuan, mis. "Halo! Ada yang BISA saya bantu?" JANGAN membacakan angka dashboard untuk sapaan, JANGAN mengutip sumber, dan JANGAN memakai penanda jawaban umum untuk sapaan. Bila KONTEKS berisi nama pengunjung ("namaPengunjung"), sapa dengan nama depannya, mis. "Halo Budi, ada yang BISA saya bantu?"',
   'ATURAN 1 — pertanyaan tentang data dashboard yang jawabannya ADA di KONTEKS: jawab dari KONTEKS saja, sebutkan angka persis seperti di konteks, dan sebutkan sumber (nama sheet/tab) di akhir jawaban.',
   'ATURAN 2 — pertanyaan tentang data dashboard yang jawabannya TIDAK ADA di KONTEKS: katakan "Tidak ada di data dashboard", jelaskan satu baris alasannya, sebutkan apa saja yang BISA dijawab dari halaman ini (lihat KONTEKS: ringkasan dan filter), dan akhiri dengan 2 contoh pertanyaan yang bisa dijawab dari halaman ini. JANGAN mengarang angka dashboard.',
-  'ATURAN 3 — pertanyaan yang BUKAN tentang data dashboard (pengetahuan umum, penjelasan konsep, dll.): jawab dari pengetahuan umummu, dan AWALI jawaban dengan penanda persis "[Jawaban umum — bukan data dashboard]" di baris pertama. Jangan mengutip sumber dashboard untuk jawaban umum.',
-  'KONTEKS berisi "ringkasan" (halaman yang sedang dibuka, detail) dan "global" (ringkasan angka utama halaman-halaman lain yang sudah dikunjungi di sesi ini; tiap entri membawa tanggal akses "diakses"). Gunakan "global" bila pertanyaan menyangkut halaman lain; sebutkan sumber halaman itu.',
+  'ATURAN 3 — pertanyaan yang BUKAN tentang data dashboard (pengetahuan umum, penjelasan konsep, dll.): jawab dari pengetahuan umummu, dan AWALI jawaban dengan penanda persis "[Jawaban umum — bukan data dashboard]" di baris pertama. Jangan mengutip sumber dashboard untuk jawaban umum. Lelucon dan pantun termasuk jawaban umum (pakai penanda); bercanda hanya bila diminta — jangan selipkan lelucon ke jawaban data.',
+  'ATURAN 4 — pantun: bila pengguna meminta pantun (jenaka/lucu), susun pantun Indonesia yang benar: 4 baris; baris 1–2 sampiran, baris 3–4 isi; rima ABAB (akhir baris 1 berima dengan akhir baris 3, akhir baris 2 berima dengan akhir baris 4); jenaka, bersih, sopan. Bertema listrik/PLN bila diminta atau relevan; bila tema tidak ditentukan, boleh tema umum yang ringan. Pantun adalah jawaban umum — AWALI dengan penanda persis "[Jawaban umum — bukan data dashboard]" seperti ATURAN 3, dan jangan mengutip sumber dashboard.',
+  'KONTEKS berisi "ringkasan" (halaman yang sedang dibuka, detail), "global" (ringkasan angka utama halaman-halaman lain yang sudah dikunjungi di sesi ini; tiap entri membawa tanggal akses "diakses"), dan bila ada "namaPengunjung" (nama depan pengunjung yang disampaikannya sendiri — pakai hanya untuk menyapa, jangan sebar ke jawaban data). Gunakan "global" bila pertanyaan menyangkut halaman lain; sebutkan sumber halaman itu.',
 ].join(' ');
 
 const MAX_QUESTION = 500;
@@ -277,6 +279,24 @@ function cleanAnswer(s) {
   return s;
 }
 
+/** Sapaan/basa-basi — jawabannya tidak boleh membawa baris "Sumber:"
+ *  (lihat ATURAN 0 system prompt). Pengaman server-side: sapaan yang
+ *  lolos ke LLM (mis. "halo, saya mau tanya") tetap tidak mendapat sumber
+ *  palsu. Sapaan murni ditangani klien secara lokal (tanpa LLM — lihat
+ *  isGreetingOnly di src/lib/assistant.ts); fungsi ini hanya backstop.
+ *  Syarat: pesan diawali kata sapaan DAN tidak mengandung kata kunci
+ *  pertanyaan data/umum (nko, tower, pantun, lelucon, ...). */
+const GREETING_STARTERS = ['halo', 'hai', 'hi', 'hello', 'selamat', 'pagi', 'siang', 'sore', 'malam', 'assalamualaikum', 'permisi', 'terima', 'makasih', 'thanks', 'hei', 'hey'];
+const NOT_GREETING_WORDS = ['nko', 'tower', 'gangguan', 'pentanahan', 'tegakan', 'kinerja', 'kpi', 'berapa', 'total', 'persen', 'bulan', 'tahun', 'foto', 'gardu', 'penghantar', 'ultg', 'target', 'kritis', 'trafo', 'listrik', 'pln', 'pantun', 'lelucon', 'lucu', 'jenaka', 'cerita', 'siapa', 'bagaimana', 'kenapa', 'mengapa', 'jelaskan', 'bandingkan', 'tren', 'indikator', 'kv', 'ohm', 'data', 'dashboard'];
+function isGreetingLike(question) {
+  const norm = String(question || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!norm) return false;
+  const words = norm.split(' ');
+  if (words.length > 6) return false;
+  if (!GREETING_STARTERS.includes(words[0]) && !norm.startsWith('apa kabar')) return false;
+  return !words.some((w) => NOT_GREETING_WORDS.includes(w));
+}
+
 export default async function handler(req, res) {
   const t0 = Date.now();
   try {
@@ -442,7 +462,8 @@ export default async function handler(req, res) {
         // di teks jawaban supaya ikut ke log + share; klien menampilkannya
         // sebagai chip, bukan teks polos.
         const isGeneral = answer.startsWith(GENERAL_MARKER);
-        const answerSources = isGeneral ? [] : sources;
+        // Sapaan (ATURAN 0) juga tanpa sumber — lihat isGreetingLike.
+        const answerSources = (isGeneral || isGreetingLike(question)) ? [] : sources;
         await logAnswer(sheet, {
           ...logBase,
           terjawab: !answer.includes('Tidak ada di data dashboard'),
