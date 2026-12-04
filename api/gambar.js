@@ -8,8 +8,11 @@
 // wallet >= Rp10.000. Model sebelumnya qwen-image-3:venice (Rp540/
 // gambar) diganti 4 Des 2026 karena kunci LLM_API_KEY_TERA ditolak
 // untuk venice: HTTP 403 "access denied: this API key is not permitted
-// to use image generation". Kunci SAMA dengan chat: LLM_API_KEY_TERA (diset user di Vercel, Production +
-// Preview); env var baru TIDAK diperlukan. Base URL sama:
+// to use image generation". Kunci itu juga ditolak untuk agnes (23:16 WIB
+// 4 Des 2026) — kunci chat TIDAK PUNYA scope images. Sejak malam 4 Des
+// 2026, kunci gambar TERPISAH: LLM_API_KEY_GAMBAR (kunci "GAMBAR" di
+// TeraRouter, Allowed models kosong = semua model; diset user di Vercel,
+// Production + Preview, Secret). Base URL sama:
 // LLM_BASE_URL_TERA (default https://api.terarouter.xyz/v1).
 // Endpoint mengikuti standar OpenAI: POST /v1/images/generations
 // { model, prompt, size, n, response_format } -> data[0].b64_json
@@ -119,7 +122,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       return res.status(200).json({
         ok: true,
-        configured: Boolean(process.env.LLM_API_KEY_TERA),
+        configured: Boolean(process.env.LLM_API_KEY_GAMBAR),
         model: process.env.LLM_IMAGE_MODEL_TERA || IMAGE_MODEL,
       });
     }
@@ -141,9 +144,9 @@ export default async function handler(req, res) {
     if (prompt.length > MAX_PROMPT) {
       return res.status(400).json({ error: `Prompt gambar maksimal ${MAX_PROMPT} karakter` });
     }
-    const apiKey = process.env.LLM_API_KEY_TERA;
+    const apiKey = process.env.LLM_API_KEY_GAMBAR;
     if (!apiKey) {
-      return res.status(503).json({ error: 'Pembuatan gambar belum diaktifkan: kunci utama (LLM_API_KEY_TERA) belum dipasang.' });
+      return res.status(503).json({ error: 'Pembuatan gambar belum diaktifkan: kunci gambar (LLM_API_KEY_GAMBAR) belum dipasang.' });
     }
     const baseUrl = process.env.LLM_BASE_URL_TERA || 'https://api.terarouter.xyz/v1';
     const model = process.env.LLM_IMAGE_MODEL_TERA || IMAGE_MODEL;
