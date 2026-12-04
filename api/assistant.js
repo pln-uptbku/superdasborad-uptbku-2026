@@ -297,6 +297,33 @@ function isGreetingLike(question) {
   return !words.some((w) => NOT_GREETING_WORDS.includes(w));
 }
 
+/**
+ * Pertanyaan identitas Bot-BISA — backstop server-side untuk bug PR #26:
+ * model menjawab "Siapa nama kamu?" TANPA penanda jawaban umum (padahal
+ * ATURAN 3 mewajibkannya), sehingga jawaban itu dikembalikan sebagai
+ * jawaban dashboard dengan baris "Sumber: NKO 11.NOV" palsu. Widget
+ * menjawab identitas secara lokal (isIdentityOnly di src/lib/assistant.ts)
+ * sehingga backstop ini hanya jalan untuk panggilan API langsung / klien
+ * lain — aturannya HARUS sama dengan isIdentityOnly (jangkar + kata data
+ * yang mengecualikan + pengecualian nama pengunjung sendiri).
+ */
+const IDENTITY_DATA_WORDS = new Set(['penghantar', 'tegakan', 'pentanahan', 'tower', 'gangguan', 'nko', 'kpi', 'kinerja', 'ultg', 'gardu', 'foto', 'bulan', 'tahun', 'persen', 'total', 'berapa', 'target', 'kritis', 'listrik', 'pln', 'kv', 'ohm', 'data', 'dashboard', 'tren', 'indikator', 'bandingkan', 'jelaskan', 'bagaimana', 'kenapa', 'mengapa', 'trafo', 'kabel', 'petir', 'volt', 'watt', 'section', 'span', 'pohon', 'tebang', 'pangkas', 'rawan', 'lokasi', 'wilayah', 'unit', 'manager', 'pegawai', 'alamat', 'kontak', 'visi', 'misi', 'sejarah', 'berdiri', 'jumlah', 'kapan', 'dimana', 'dimanakah', 'meter', 'bay', 'git', 'sutet', 'sutt', 'pembangkit', 'pelanggan', 'tarif', 'token', 'pulsa', 'tagihan', 'pemadaman', 'jadwal', 'pemeliharaan', 'inspeksi', 'patroli']);
+function isIdentityLike(question) {
+  const words = String(question || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 8) return false;
+  const has = (w) => words.includes(w);
+  const nameWord = has('nama') || has('namanya') || has('namamu');
+  const youWord = has('kamu') || has('anda') || has('dirimu');
+  const anchor =
+    has('perkenalkan') || has('kenalkan') || has('kenalin') ||
+    (has('siapa') && (youWord || nameWord)) ||
+    (nameWord && (youWord || has('bot') || has('mu')));
+  if (!anchor) return false;
+  if (words.some((w) => IDENTITY_DATA_WORDS.has(w))) return false;
+  if ((has('saya') || has('aku') || has('gue') || has('ku')) && !youWord) return false;
+  return true;
+}
+
 export default async function handler(req, res) {
   const t0 = Date.now();
   try {
@@ -460,8 +487,9 @@ export default async function handler(req, res) {
         // Sumber dashboard DIKOSONGKAN — mengutip sheet untuk jawaban umum
         // sama dengan menampilkan "Sumber" palsu. Penanda tetap menempel
         // di teks jawaban supaya ikut ke log + share; klien menampilkannya
-        // sebagai chip, bukan teks polos.
-        const isGeneral = answer.startsWith(GENERAL_MARKER);
+        // sebagai chip, bukan teks polos. Identitas (isIdentityLike) juga
+        // umum walau model lupa menempelkan penanda — lihat backstop di atas.
+        const isGeneral = answer.startsWith(GENERAL_MARKER) || isIdentityLike(question);
         // Sapaan (ATURAN 0) juga tanpa sumber — lihat isGreetingLike.
         const answerSources = (isGeneral || isGreetingLike(question)) ? [] : sources;
         await logAnswer(sheet, {
