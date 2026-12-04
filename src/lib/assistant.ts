@@ -192,6 +192,11 @@ export interface ChatMsg {
   fromFaq?: boolean;
   /** true bila jawaban umum (pengetahuan model, bukan data dashboard). */
   isGeneral?: boolean;
+  /** Data URL gambar AI (balon gambar PR #28) — bukan teks jawaban. */
+  image?: string;
+  /** true bila balon ini gambar AI (chip "Gambar dibuat AI", tanpa
+   *  "Sumber:", tanpa vote/share teks — unduh lewat tombol sendiri). */
+  isImage?: boolean;
   error?: boolean;
   /** true bila balon dijawab lokal di perangkat (tanpa LLM): sapaan,
    *  ucapan terima kasih, kenalan/lupa nama. Tidak masuk log server. */
@@ -320,6 +325,109 @@ export function isIdentityOnly(q: string): boolean {
  *  benar di produksi PR #26 (hanya penandaannya yang diperbaiki). */
 export function cannedIdentity(): string {
   return 'Bot-BISA, asisten UPT Bengkulu — BISA = Berakhlak, Inovatif, Sinergi, Andal. Siap bantu soal data dashboard atau tanya umum.';
+}
+
+/**
+ * Gambar sederhana Bot-BISA (PR #28) — deteksi permintaan gambar
+ * EKSPLISIT saja. Pola kata kerja + kata benda gambar ("buatkan gambar
+ * trafo", "gambarkan menara", "buatkan ilustrasi gardu"). Sengaja TIDAK
+ * memakai bentuk telanjang "gambar X" di awal kalimat ("Gambar di galeri
+ * ada berapa?") — itu pertanyaan data tentang galeri, bukan perintah
+ * menggambar; salah klasifikasi di situ berarti pertanyaan data berubah
+ * jadi gambar berbayar. Bila ragu, pertanyaan tetap jadi teks — pengguna
+ * bisa mengulang dengan "buatkan gambar...".
+ */
+export const IMAGE_CHIP_LABEL = 'Gambar dibuat AI — bukan data dashboard';
+
+const IMAGE_NOUN = '(gambar|ilustrasi|foto|lukisan|sketsa|diagram)(nya)?';
+const IMAGE_PATTERNS: RegExp[] = [
+  new RegExp(`buatkan\\s+(saya\\s+)?${IMAGE_NOUN}\\b`),
+  new RegExp(`buat\\s+${IMAGE_NOUN}\\b`),
+  new RegExp(`buatlah\\s+${IMAGE_NOUN}\\b`),
+  /\bgambarkan\b/,
+  new RegExp(`generate\\s+${IMAGE_NOUN}\\b`),
+];
+
+export function isImageRequest(q: string): boolean {
+  const text = String(q || '').toLowerCase();
+  return IMAGE_PATTERNS.some((re) => re.test(text));
+}
+
+/**
+ * Batas harian gambar PER PERANGKAT (PR #28, pengaman biaya) — pola
+ * localStorage yang sama seperti memori nama (assistant-memory.ts):
+ * kunci `upt-assistant-gambar-harian-v1` berisi { date, count }.
+ * Dihitung HANYA bila gambar berhasil dibuat (gagal/timeout tidak
+ * memakan kuota — lihat recordImageMade, dipanggil setelah askImage
+ * berhasil). Server membatasi terpisah (5/menit + 20/jam + 20/hari per
+ * IP, lihat api/gambar.js) — batas perangkat ini yang utama.
+ */
+export const IMAGE_DAILY_LIMIT = 5;
+const IMAGE_COUNT_KEY = 'upt-assistant-gambar-harian-v1';
+export const IMAGE_LIMIT_MESSAGE = `Batas gambar hari ini (${IMAGE_DAILY_LIMIT} gambar) sudah tercapai. Coba lagi besok ya!`;
+
+export function gambarCountToday(): number {
+  try {
+    const raw = localStorage.getItem(IMAGE_COUNT_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.date !== todayId() || typeof parsed.count !== 'number') return 0;
+    return Math.max(0, parsed.count);
+  } catch {
+    return 0;
+  }
+}
+
+export function canRequestImage(): boolean {
+  return gambarCountToday() < IMAGE_DAILY_LIMIT;
+}
+
+/** Catat SATU gambar yang berhasil dibuat hari ini (hanya setelah sukses). */
+export function recordImageMade(): void {
+  try {
+    const next = gambarCountToday() + 1;
+    localStorage.setItem(IMAGE_COUNT_KEY, JSON.stringify({ date: todayId(), count: next }));
+  } catch { /* abaikan — kuota sekadar tidak tercatat */ }
+}
+
+export interface ImageResult {
+  image: string; // data URL (image/png atau image/jpeg, base64)
+  model: string;
+}
+
+/** Pesan galat saat pembuatan gambar melewati batas tunggu klien. */
+export const IMAGE_TIMEOUT_MESSAGE = 'Pembuatan gambar memakan waktu terlalu lama — coba lagi sebentar lagi.';
+
+/** Minta 1 gambar ke /api/gambar — prompt dikirim apa adanya (maks.
+ *  500 karakter, sudah dibatasi input + divalidasi server). Batas tunggu
+ *  sama dengan pertanyaan teks (59 dtk) — server membatasi 50 dtk untuk
+ *  1 percobaan, di bawah maxDuration 60 dtk. */
+export async function askImage(prompt: string): Promise<ImageResult> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ASK_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch('/api/gambar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    if (e && (e as any).name === 'AbortError') throw new Error(IMAGE_TIMEOUT_MESSAGE);
+    throw e;
+  }
+  clearTimeout(timer);
+  let data: any = null;
+  try { data = await res.json(); } catch { /* abaikan */ }
+  if (!res.ok) {
+    throw new Error(errorMessage(data, res.status));
+  }
+  if (!data || typeof data.image !== 'string' || !data.image.startsWith('data:image/')) {
+    throw new Error('Respons gambar tidak valid');
+  }
+  return { image: data.image, model: typeof data.model === 'string' ? data.model : '' };
 }
 
 /** Kirim pertanyaan + konteks halaman aktif + ringkasan global + riwayat (maks 6 pesan). */
