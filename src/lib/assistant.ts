@@ -278,6 +278,50 @@ export function cannedThanks(name: string | null): string {
   return name ? `Sama-sama, ${name}! Ada lagi yang BISA saya bantu?` : 'Sama-sama! Ada lagi yang BISA saya bantu?';
 }
 
+/**
+ * Kata kunci data dashboard — bila muncul, pertanyaan BUKAN identitas
+ * (mis. "Siapa nama penghantar dengan tegakan KRITIS terbanyak?" adalah
+ * pertanyaan data, bukan "siapa nama kamu?"). Daftar ini HARUS sama dengan
+ * IDENTITY_DATA_WORDS di api/assistant.js (backstop server).
+ */
+const IDENTITY_DATA_WORDS = new Set(['penghantar', 'tegakan', 'pentanahan', 'tower', 'gangguan', 'nko', 'kpi', 'kinerja', 'ultg', 'gardu', 'foto', 'bulan', 'tahun', 'persen', 'total', 'berapa', 'target', 'kritis', 'listrik', 'pln', 'kv', 'ohm', 'data', 'dashboard', 'tren', 'indikator', 'bandingkan', 'jelaskan', 'bagaimana', 'kenapa', 'mengapa', 'trafo', 'kabel', 'petir', 'volt', 'watt', 'section', 'span', 'pohon', 'tebang', 'pangkas', 'rawan', 'lokasi', 'wilayah', 'unit', 'manager', 'pegawai', 'alamat', 'kontak', 'visi', 'misi', 'sejarah', 'berdiri', 'jumlah', 'kapan', 'dimana', 'dimanakah', 'meter', 'bay', 'git', 'sutet', 'sutt', 'pembangkit', 'pelanggan', 'tarif', 'token', 'pulsa', 'tagihan', 'pemadaman', 'jadwal', 'pemeliharaan', 'inspeksi', 'patroli']);
+
+function identityWords(q: string): string[] {
+  return String(q || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+}
+
+/**
+ * true bila pesan HANYA pertanyaan identitas Bot-BISA ("Siapa nama kamu?",
+ * "Kamu siapa?", "Nama kamu siapa?", "Perkenalkan dirimu", dan varian
+ * sejenis). Dijawab lokal seperti sapaan (tanpa LLM) supaya penandaannya
+ * benar: chip jawaban umum tampil, tanpa baris "Sumber:" — bug yang
+ * ditemukan di preview + produksi PR #26 (jawaban identitas lewat LLM
+ * tanpa penanda umum, malah membawa "Sumber: NKO 11.NOV"). Bukan
+ * identitas bila mengandung kata data ("Siapa nama penghantar...") atau
+ * menanyakan nama pengunjung sendiri ("Siapa nama saya?").
+ */
+export function isIdentityOnly(q: string): boolean {
+  const words = identityWords(q);
+  if (words.length === 0 || words.length > 8) return false;
+  const has = (w: string) => words.includes(w);
+  const nameWord = has('nama') || has('namanya') || has('namamu');
+  const youWord = has('kamu') || has('anda') || has('dirimu');
+  const anchor =
+    has('perkenalkan') || has('kenalkan') || has('kenalin') ||
+    (has('siapa') && (youWord || nameWord)) ||
+    (nameWord && (youWord || has('bot') || has('mu')));
+  if (!anchor) return false;
+  if (words.some((w) => IDENTITY_DATA_WORDS.has(w))) return false;
+  if ((has('saya') || has('aku') || has('gue') || has('ku')) && !youWord) return false;
+  return true;
+}
+
+/** Jawaban identitas canned Bot-BISA — teks persis jawaban yang terbukti
+ *  benar di produksi PR #26 (hanya penandaannya yang diperbaiki). */
+export function cannedIdentity(): string {
+  return 'Bot-BISA, asisten UPT Bengkulu — BISA = Berakhlak, Inovatif, Sinergi, Andal. Siap bantu soal data dashboard atau tanya umum.';
+}
+
 /** Kirim pertanyaan + konteks halaman aktif + ringkasan global + riwayat (maks 6 pesan). */
 export async function askAssistant(question: string, history: ChatMsg[]): Promise<AskResult> {
   const pathname = window.location.pathname;

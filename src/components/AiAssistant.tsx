@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bot, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { askAssistant, cannedGreeting, cannedThanks, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, isGreetingOnly, isThanksOnly, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { askAssistant, cannedGreeting, cannedIdentity, cannedThanks, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, isGreetingOnly, isIdentityOnly, isThanksOnly, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
 import { clearMemory, clearVisitorName, detectNameSet, isForgetName, loadMemory, loadVisitorName, popularQuestions, recordQA, saveVisitorName } from '../lib/assistant-memory';
@@ -126,6 +126,17 @@ export default function AiAssistant() {
       setMessages((m) => [...m,
         { role: 'user', content: q },
         { role: 'assistant', content: 'Baik, namamu sudah saya lupakan. Lain kali kenalan lagi ya!', local: true }]);
+      return;
+    }
+    // Bot-BISA — identitas dijawab lokal (tanpa LLM) supaya penandaannya
+    // benar: chip jawaban umum tampil, tanpa baris "Sumber:" (bug PR #26:
+    // jawaban identitas lewat LLM tanpa penanda umum). Dicek SEBELUM
+    // detectNameSet supaya "Namamu siapa?" tidak disalahartikan sebagai
+    // pemberian nama ("Siapa").
+    if (isIdentityOnly(q)) {
+      setMessages((m) => [...m,
+        { role: 'user', content: q },
+        { role: 'assistant', content: cannedIdentity(), isGeneral: true, local: true }]);
       return;
     }
     const newName = detectNameSet(q);
