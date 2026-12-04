@@ -10,8 +10,8 @@
 // memori perangkat (localStorage) + FAQ terverifikasi (faq-assistant.json).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Bot, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { askAssistant, cannedGreeting, cannedIdentity, cannedThanks, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, isGreetingOnly, isIdentityOnly, isThanksOnly, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { Bot, Download, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { askAssistant, askImage, cannedGreeting, cannedIdentity, cannedThanks, canRequestImage, ChatMsg, dynamicSuggestions, fetchServerPopular, gambarCountToday, getAssistantContext, IMAGE_CHIP_LABEL, IMAGE_DAILY_LIMIT, IMAGE_LIMIT_MESSAGE, isGeneralAnswer, isGreetingOnly, isIdentityOnly, isImageRequest, isThanksOnly, PAGE_CAPABILITIES, recordImageMade, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
 import { clearMemory, clearVisitorName, detectNameSet, isForgetName, loadMemory, loadVisitorName, popularQuestions, recordQA, saveVisitorName } from '../lib/assistant-memory';
@@ -44,6 +44,8 @@ export default function AiAssistant() {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  // true bila yang sedang ditunggu adalah GAMBAR (teks status berbeda).
+  const [loadingImage, setLoadingImage] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -158,6 +160,38 @@ export default function AiAssistant() {
       setMessages((m) => [...m,
         { role: 'user', content: q },
         { role: 'assistant', content: cannedThanks(loadVisitorName()), local: true }]);
+      return;
+    }
+    // Bot-BISA — gambar sederhana (PR #28): permintaan gambar eksplisit
+    // TIDAK butuh konteks halaman (gambar dibuat model, bukan dari data
+    // dashboard) — dicek SEBELUM guard konteks supaya gambar tetap bisa
+    // dibuat saat data halaman belum dimuat. Batas harian dicek dulu di
+    // perangkat: bila tercapai, jawab teks sopan TANPA memanggil API
+    // (biaya $0,0300/gambar — jangan panggil bila pasti ditolak).
+    // Kuota dicatat HANYA bila gambar berhasil dibuat (gagal/timeout
+    // tidak memakan kuota).
+    if (isImageRequest(q)) {
+      if (!canRequestImage()) {
+        setMessages((m) => [...m,
+          { role: 'user', content: q },
+          { role: 'assistant', content: IMAGE_LIMIT_MESSAGE, isGeneral: true, local: true }]);
+        return;
+      }
+      setMessages((m) => [...m, { role: 'user', content: q }]);
+      setLoading(true);
+      setLoadingImage(true);
+      try {
+        const r = await askImage(q);
+        recordImageMade();
+        setMessages((m) => [...m, { role: 'assistant', content: '', image: r.image, isImage: true, isGeneral: true, provider: 'terarouter', providerLabel: 'Agnes', question: q }]);
+        // Inkubasi 1 — catat di memori perangkat (teks ringkas saja).
+        setMemory(recordQA({ q, a: 'Gambar dibuat AI.', page, answered: true, sources: [], providerLabel: 'Agnes' }));
+      } catch (e) {
+        setMessages((m) => [...m, { role: 'assistant', content: e instanceof Error ? e.message : 'Gagal membuat gambar.', error: true }]);
+      } finally {
+        setLoading(false);
+        setLoadingImage(false);
+      }
       return;
     }
     if (!getAssistantContext(page)) {
@@ -312,7 +346,7 @@ export default function AiAssistant() {
             <div className="min-w-0 flex-1 leading-tight">
               <div className="font-extrabold text-sm">Bot-BISA</div>
               <div className="text-[11px] opacity-80">
-                {loading ? `Memikirkan jawaban… ${elapsed} dtk` : 'Bot Assistant UPT Bengkulu · demo'}
+                {loading ? (loadingImage ? `Membuat gambar… ${elapsed} dtk` : `Memikirkan jawaban… ${elapsed} dtk`) : 'Bot Assistant UPT Bengkulu · demo'}
               </div>
             </div>
             <button type="button" onClick={() => setShowGuide((v) => !v)} aria-label="Apa saja yang bisa ditanyakan?" title="Apa saja yang bisa ditanyakan?" className="p-1 rounded-lg hover:bg-white/20">
@@ -336,7 +370,7 @@ export default function AiAssistant() {
                 <p className="mb-2">
                   Halo{visitorName ? ` ${visitorName}` : ''}! Saya Bot-BISA, Bot Assistant UPT Bengkulu (demo).
                   Saya menjawab dari data yang tampil di halaman ini — lengkap dengan sumbernya — dan bisa juga
-                  menjawab pertanyaan umum (ditandai jelas), bercanda, bahkan berpantun.
+                  menjawab pertanyaan umum (ditandai jelas), bercanda, berpantun, bahkan membuat gambar sederhana.
                   Ketuk <b>?</b> di atas untuk melihat semua yang bisa ditanyakan.
                 </p>
                 {suggestions.length > 0 && (
@@ -370,6 +404,10 @@ export default function AiAssistant() {
               // Jawaban umum: penanda di teks diganti chip yang mudah
               // terlihat; isi jawaban ditampilkan tanpa penanda mentahnya.
               const general = m.role === 'assistant' && !m.error && (m.isGeneral ?? isGeneralAnswer(m.content));
+              // Balon gambar (PR #28): isi = gambar AI + chip penanda,
+              // TANPA baris "Sumber:" (gambar bukan data dashboard) dan
+              // tanpa vote/share teks — unduh lewat tombol sendiri.
+              const isImage = m.role === 'assistant' && !m.error && !!m.image;
               return (
               <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed"
@@ -378,10 +416,14 @@ export default function AiAssistant() {
                     : m.error
                       ? { background: 'rgba(255,59,59,0.12)', border: '1px solid rgba(255,59,59,0.4)', color: 'var(--text)' }
                       : { background: 'var(--bg)', border: '1px solid var(--card-border)', color: 'var(--text)' }}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{m.role === 'assistant' ? renderRich(general ? stripGeneralMarker(m.content) : m.content) : m.content}</div>
+                  {isImage
+                    ? <img src={m.image} alt="Gambar dibuat Bot-BISA" className="mt-1 rounded-lg max-w-full" />
+                    : <div style={{ whiteSpace: 'pre-wrap' }}>{m.role === 'assistant' ? renderRich(general ? stripGeneralMarker(m.content) : m.content) : m.content}</div>}
                   {m.role === 'assistant' && !m.error && (
                     <div className="mt-1.5 text-[11px] t-muted">
-                      {general
+                      {isImage
+                        ? <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ background: 'rgba(232,147,12,0.16)', color: '#B45309', border: '1px solid rgba(232,147,12,0.45)' }} title="Gambar dibuat model AI dari permintaanmu — bukan data dashboard">{IMAGE_CHIP_LABEL}</span>
+                        : general
                         ? <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ background: 'rgba(232,147,12,0.16)', color: '#B45309', border: '1px solid rgba(232,147,12,0.45)' }} title="Jawaban dari pengetahuan umum model AI, bukan dari data dashboard">Jawaban umum — bukan data dashboard</span>
                         : <>{m.sources && m.sources.length > 0 && <>Sumber: {m.sources.join(' · ')}</>}</>}
                       {m.fromFaq
@@ -389,7 +431,17 @@ export default function AiAssistant() {
                         : <ProviderBadge provider={m.provider} providerLabel={m.providerLabel} />}
                     </div>
                   )}
-                  {m.role === 'assistant' && !m.error && (
+                  {isImage && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <a href={m.image} download="bot-bisa-gambar.png" aria-label="Unduh gambar" title="Unduh gambar (PNG, 1024×1024)"
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                        style={{ background: 'var(--bg)', border: '1px solid var(--card-border)', color: 'var(--accent)' }}>
+                        <Download size={13} /> Unduh gambar
+                      </a>
+                      <span className="text-[10px] t-muted">Sisa kuota hari ini: {Math.max(0, IMAGE_DAILY_LIMIT - gambarCountToday())} dari {IMAGE_DAILY_LIMIT}</span>
+                    </div>
+                  )}
+                  {m.role === 'assistant' && !m.error && !isImage && (
                     <div className="mt-2 flex items-center gap-1.5">
                       <button type="button" onClick={() => vote(i, 'up')} aria-label="Suka jawaban ini" title="Suka — membantu bot belajar"
                         className="inline-flex items-center justify-center rounded-full w-7 h-7"
@@ -436,7 +488,7 @@ export default function AiAssistant() {
                   <span className="inline-flex gap-1">
                     <span className="animate-bounce">•</span><span className="animate-bounce" style={{ animationDelay: '0.15s' }}>•</span><span className="animate-bounce" style={{ animationDelay: '0.3s' }}>•</span>
                   </span>
-                  <span className="ml-2">Mencari di data halaman…</span>
+                  <span className="ml-2">{loadingImage ? 'Membuat gambar… (biasanya 10–30 dtk)' : 'Mencari di data halaman…'}</span>
                 </div>
               </div>
             )}
@@ -465,7 +517,7 @@ export default function AiAssistant() {
             </button>
           </div>
           <div className="shrink-0 px-3 pb-2 text-[10px] t-muted text-center">
-            Demo — jawaban dashboard bersumber dari data halaman; jawaban umum ditandai jelas dan bisa salah.
+            Demo — jawaban dashboard bersumber dari data halaman; jawaban umum dan gambar AI ditandai jelas dan bisa salah.
             <br />Jangan mengetik data pribadi selain nama panggilan (nama hanya tersimpan di perangkat ini).
           </div>
         </div>

@@ -37,7 +37,8 @@ export default function AssistantGuide({ page, popular, history, onAsk, onClearH
         <div className="font-extrabold mb-1">Apa saja yang bisa ditanyakan?</div>
         <p className="text-xs t-muted leading-relaxed">
           Saya Bot-BISA, Bot Assistant UPT Bengkulu. Saya menjawab dari data dashboard — lengkap dengan
-          sumbernya — dan bisa juga menjawab pertanyaan umum (ditandai jelas), bercanda, bahkan berpantun.
+          sumbernya — dan bisa juga menjawab pertanyaan umum (ditandai jelas), bercanda, berpantun, bahkan
+          membuat gambar sederhana (maks. 5 gambar/hari per perangkat).
           Ketuk contoh di halaman ini untuk langsung bertanya; contoh halaman lain akan membuka halaman itu dulu.
         </p>
       </div>
@@ -46,6 +47,7 @@ export default function AssistantGuide({ page, popular, history, onAsk, onClearH
         <div className="text-[11px] font-bold uppercase tracking-wide t-muted mb-1.5">Coba yang seru</div>
         <div className="flex flex-wrap gap-2">
           <Chip label="Buatkan pantun jenaka tentang listrik" onClick={() => onAsk('Buatkan pantun jenaka tentang listrik')} />
+          <Chip label="Buatkan gambar trafo" onClick={() => onAsk('Buatkan gambar trafo')} />
         </div>
       </div>
 
