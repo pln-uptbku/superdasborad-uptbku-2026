@@ -2,6 +2,7 @@
 // Konteks dibangun oleh halaman dari data yang SUDAH dimuat & dirender
 // (angka konteks = angka yang tampil di halaman, termasuk filter aktif),
 // lalu didaftarkan ke registry ini. Widget membaca registry saat kirim.
+import { loadVisitorName } from './assistant-memory';
 
 export interface AssistantContext {
   page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri';
@@ -192,6 +193,9 @@ export interface ChatMsg {
   /** true bila jawaban umum (pengetahuan model, bukan data dashboard). */
   isGeneral?: boolean;
   error?: boolean;
+  /** true bila balon dijawab lokal di perangkat (tanpa LLM): sapaan,
+   *  ucapan terima kasih, kenalan/lupa nama. Tidak masuk log server. */
+  local?: boolean;
   /** Pertanyaan pengguna yang dijawab balon ini (untuk vote + share). */
   question?: string;
   /** Vote perangkat ini untuk jawaban ini (optimistis, sesi berjalan). */
@@ -236,6 +240,44 @@ function errorMessage(data: any, status: number): string {
 const ASK_TIMEOUT_MS = 59000;
 const ASK_TIMEOUT_MESSAGE = 'AI sedang tidak bisa menjawab — coba lagi sebentar lagi.';
 
+/**
+ * Sapaan / basa-basi murni — dijawab lokal di perangkat (tanpa LLM, tanpa
+ * konteks halaman), supaya "Halo" dibalas sapaan, bukan dump angka
+ * dashboard (bug yang ditemukan tes diagnostik produksi 4 Des 2026).
+ * Backstop server-side ada di api/assistant.js (ATURAN 0 + isGreetingLike).
+ * Kata "bot"/"bisa" dihapus dulu dari daftar kata supaya "Halo Bot-BISA"
+ * tetap dikenali sebagai sapaan.
+ */
+const GREETING_WORDS = new Set(['halo', 'hai', 'hi', 'hello', 'selamat', 'pagi', 'siang', 'sore', 'malam', 'apa', 'kabar', 'baik', 'assalamualaikum', 'permisi', 'datang', 'hei', 'hey', 'tes', 'test', 'ping']);
+const THANKS_WORDS = new Set(['terima', 'kasih', 'makasih', 'thanks', 'thank', 'you', 'ya', 'dong']);
+
+function normalizedWords(q: string): string[] {
+  return String(q || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim()
+    .split(' ').filter(Boolean).filter((w) => w !== 'bot' && w !== 'bisa' && w !== 'bot-bisa');
+}
+
+/** true bila pesan HANYA sapaan/basa-basi (tanpa pertanyaan). */
+export function isGreetingOnly(q: string): boolean {
+  const words = normalizedWords(q);
+  return words.length > 0 && words.length <= 5 && words.every((w) => GREETING_WORDS.has(w));
+}
+
+/** true bila pesan HANYA ucapan terima kasih. */
+export function isThanksOnly(q: string): boolean {
+  const words = normalizedWords(q);
+  return words.length > 0 && words.length <= 4 && words.every((w) => THANKS_WORDS.has(w));
+}
+
+/** Sapaan lokal Bot-BISA (memakai nama pengunjung bila tersimpan). */
+export function cannedGreeting(name: string | null): string {
+  return name ? `Halo ${name}! Saya Bot-BISA. Ada yang BISA saya bantu?` : 'Halo! Saya Bot-BISA. Ada yang BISA saya bantu?';
+}
+
+/** Ucapan terima kasih lokal Bot-BISA. */
+export function cannedThanks(name: string | null): string {
+  return name ? `Sama-sama, ${name}! Ada lagi yang BISA saya bantu?` : 'Sama-sama! Ada lagi yang BISA saya bantu?';
+}
+
 /** Kirim pertanyaan + konteks halaman aktif + ringkasan global + riwayat (maks 6 pesan). */
 export async function askAssistant(question: string, history: ChatMsg[]): Promise<AskResult> {
   const pathname = window.location.pathname;
@@ -245,8 +287,12 @@ export async function askAssistant(question: string, history: ChatMsg[]): Promis
   // Bila total melewati batas server (16 KB), buang entri global dari
   // halaman terakhir dulu — konteks halaman aktif tidak pernah dipotong.
   // Batas klien 15 KB memberi margin untuk perbedaan hitung byte/karakter.
-  const context: (AssistantContext & { global?: GlobalSummaryEntry[] }) | null = pageCtx
-    ? { ...pageCtx, global: buildGlobalSummary(page) }
+  // Nama pengunjung (bila tersimpan di perangkat) ikut sebagai field
+  // "namaPengunjung" supaya model bisa menyapa dengan nama (lihat ATURAN 0
+  // system prompt) — nama TIDAK dipakai untuk hal lain.
+  const visitorName = loadVisitorName();
+  const context: (AssistantContext & { global?: GlobalSummaryEntry[]; namaPengunjung?: string }) | null = pageCtx
+    ? { ...pageCtx, global: buildGlobalSummary(page), ...(visitorName ? { namaPengunjung: visitorName } : {}) }
     : null;
   if (context) {
     while (JSON.stringify(context).length > 15 * 1024 && (context.global?.length ?? 0) > 0) {

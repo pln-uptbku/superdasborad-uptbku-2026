@@ -80,6 +80,87 @@ export function clearMemory(): void {
   try { localStorage.removeItem(KEY); } catch { /* abaikan */ }
 }
 
+/** Nama panggilan pengunjung — Memory perangkat (PR #26, Soul Bot-BISA).
+ *  PENGECUALIAN yang disengaja atas "tanpa data pribadi" di
+ *  rencana-inkubasi-ai-agent.md §2.2: nama HANYA disimpan bila pengunjung
+ *  menyampaikannya sendiri ("nama saya Budi"), HANYA di localStorage
+ *  perangkat ini, dan bisa dihapus kapan saja ("lupakan nama saya").
+ *  Nama TIDAK PERNAH dikirim ke server sebagai field tersendiri dan TIDAK
+ *  masuk ke log Sheet Inkubasi 2 sebagai kolom — nama hanya dipakai untuk
+ *  menyapa: (a) sapaan lokal di perangkat, (b) field "namaPengunjung" di
+ *  konteks yang dikirim ke LLM, sama seperti teks pertanyaan yang diketik
+ *  pengunjung sendiri. Retensi 90 hari, sama seperti riwayat perangkat.
+ *  TIDAK ADA data pribadi lain yang disimpan oleh fitur ini. */
+const NAME_KEY = 'upt-assistant-visitor-name-v1';
+// Kata yang tidak mungkin nama depan — dilewati saat mengekstrak nama
+// ("nama saya adalah Budi" -> "Budi", bukan "adalah").
+const NAME_STOP = new Set(['saya', 'aku', 'gue', 'adalah', 'yaitu', 'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'aja', 'dong', 'ya', 'nih', 'kok', 'sih', 'bot', 'bisa']);
+
+export function loadVisitorName(): string | null {
+  try {
+    const raw = localStorage.getItem(NAME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.name !== 'string') return null;
+    if (typeof parsed.ts === 'number' && Date.now() - parsed.ts > RETENTION_MS) {
+      try { localStorage.removeItem(NAME_KEY); } catch { /* abaikan */ }
+      return null;
+    }
+    return parsed.name;
+  } catch {
+    return null;
+  }
+}
+
+export function saveVisitorName(name: string): void {
+  try { localStorage.setItem(NAME_KEY, JSON.stringify({ name, ts: Date.now() })); } catch { /* abaikan */ }
+}
+
+export function clearVisitorName(): void {
+  try { localStorage.removeItem(NAME_KEY); } catch { /* abaikan */ }
+}
+
+/** Ambil kata pertama yang layak jadi nama depan dari ekor kalimat
+ *  setelah pemicu ("nama saya ..." / "panggil saya ..."). */
+function firstNameFromTail(tail: string): string | null {
+  const words = String(tail || '').split(/[^A-Za-zÀ-ÿ'’-]+/).filter(Boolean);
+  for (const w of words) {
+    if (NAME_STOP.has(w.toLowerCase())) continue;
+    if (w.length < 2 || w.length > 20) continue;
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }
+  return null;
+}
+
+const NAME_SET_TRIGGERS = [
+  /nama\s+(?:saya|aku|gue)\b/i,
+  /\bnamaku\b/i,
+  /nama\s+aku\b/i,
+  /panggil\s+(?:saya|aku|gue)\b/i,
+  /panggil\s+aja\b/i,
+];
+
+/** Deteksi "nama saya Budi" / "namaku Budi" / "panggil saya Budi" ->
+ *  "Budi" (nama depan saja). null bila tidak ada nama yang valid. */
+export function detectNameSet(q: string): string | null {
+  const text = String(q || '');
+  for (const re of NAME_SET_TRIGGERS) {
+    const m = text.match(re);
+    if (!m) continue;
+    const n = firstNameFromTail(text.slice((m.index ?? 0) + m[0].length));
+    if (n) return n;
+  }
+  return null;
+}
+
+/** Deteksi "lupakan nama saya" / "hapus nama saya" / "jangan ingat
+ *  namaku" (dan varian sejenis). */
+export function isForgetName(q: string): boolean {
+  const text = String(q || '');
+  return /(lupakan|hapus)\s+(nama|namaku)\b/i.test(text)
+    || /jangan\s+ingat\s+(nama|namaku)\b/i.test(text);
+}
+
 /** Pertanyaan tak terjawab (emas inkubasi: celah data dashboard). */
 export function unansweredEntries(entries: MemoryEntry[]): MemoryEntry[] {
   return entries.filter((e) => !e.answered && !e.pii);
