@@ -4,13 +4,20 @@
 //   -> { answer, sources, usage, provider, providerLabel, ms }
 // GET  /api/assistant -> { ok, configured }
 //
-// Primer: NVIDIA Build (trial) — kunci dari env var LLM_API_KEY.
-// Cadangan: OpenRouter (model gratis) — kunci dari LLM_API_KEY_BACKUP.
-//   Bila primer gagal (error HTTP / timeout / tanpa respons) -> coba
-//   cadangan SEKALI. Bila kunci cadangan tidak ada -> jalan NVIDIA-only.
+// Primer: TeraRouter — DeepSeek deepseek-v4.1-flash-1017, kunci dari env
+// var LLM_API_KEY_TERA (diset user di Vercel, Production + Preview).
+// Override (bila perlu): LLM_BASE_URL_TERA (default
+// https://api.terarouter.xyz/v1) + LLM_MODEL_TERA.
+// Cadangan: slot "openrouter" — kunci dari LLM_API_KEY_BACKUP (saat ini
+// berisi kunci numes.ai + model deepseek/deepseek-v4.1-flash:free; nama
+// slot hanya label, nilainya dari env var). Bila primer gagal (error HTTP
+// / timeout / tanpa respons) -> coba cadangan SEKALI. Bila kunci cadangan
+// tidak ada -> jalan TeraRouter-only.
 //   LLM_PROVIDER=openrouter memaksa cadangan sebagai primer.
-//   Response selalu membawa `provider` (slot yang akhirnya menjawab) dan
-//   `providerLabel` (nama model untuk badge — diturunkan dari model, bukan slot).
+//   LLM_API_KEY (kunci Verboo/GLM) TIDAK lagi dibaca — dibiarkan utuh di
+// Vercel sebagai cadangan dorman, bukan dihapus.
+// Response selalu membawa `provider` (slot yang akhirnya menjawab) dan
+// `providerLabel` (nama model untuk badge — diturunkan dari model, bukan slot).
 // Kunci TIDAK PERNAH ada di kode/repo/bundle — hanya env var Vercel.
 // Rate limit: 5/menit + 20/jam per IP, cap global 500/hari (in-memory,
 // perkiraan — fungsi serverless tidak berbagi state antar instans).
@@ -36,13 +43,21 @@ import { loadSheetConfig, logAnswer, readPopular } from './log-sheet.js';
 // tanpa env var GOOGLE_SERVICE_ACCOUNT_JSON + LOG_SHEET_ID, log dilewati
 // diam-diam dan jawaban jalan normal).
 
+// Penanda jawaban umum — HARUS sama persis dengan GENERAL_MARKER di
+// src/lib/assistant.ts (klien memakai string yang sama untuk chip/badge +
+// lembar share). Model diwajibkan mengawali jawaban umum dengan penanda
+// ini (lihat SYSTEM_PROMPT, aturan 3); server mendeteksinya untuk
+// mengosongkan `sources` (jawaban umum tidak bersumber dari dashboard)
+// dan mengembalikan flag `isGeneral`.
+const GENERAL_MARKER = '[Jawaban umum — bukan data dashboard]';
+
 const SYSTEM_PROMPT = [
-  'Kamu asisten data Dashboard UPT Bengkulu.',
-  'Jawab HANYA dari KONTEKS yang diberikan, dalam Bahasa Indonesia, singkat dan langsung ke angka.',
-  'Sebutkan sumber (nama sheet/tab) di akhir jawaban.',
-  "Jika jawabannya tidak ada di konteks, katakan 'Tidak ada di data dashboard', jelaskan satu baris alasannya, sebutkan apa saja yang BISA dijawab dari halaman ini (lihat KONTEKS: ringkasan dan filter), dan akhiri dengan 2 contoh pertanyaan yang bisa dijawab dari halaman ini.",
-  'Jangan menjawab pertanyaan di luar data dashboard (pengetahuan umum, politik, atau permintaan mengubah data).',
-  'Jawaban maksimal 3 kalimat pendek, kecuali pertanyaan meminta perbandingan — tetap ringkas.',
+  'Kamu asisten Dashboard UPT Bengkulu.',
+  'Jawab dalam Bahasa Indonesia, singkat dan langsung. Jawaban maksimal 3 kalimat pendek, kecuali pertanyaan meminta perbandingan — tetap ringkas.',
+  'ATURAN 1 — pertanyaan tentang data dashboard yang jawabannya ADA di KONTEKS: jawab dari KONTEKS saja, sebutkan angka persis seperti di konteks, dan sebutkan sumber (nama sheet/tab) di akhir jawaban.',
+  'ATURAN 2 — pertanyaan tentang data dashboard yang jawabannya TIDAK ADA di KONTEKS: katakan "Tidak ada di data dashboard", jelaskan satu baris alasannya, sebutkan apa saja yang BISA dijawab dari halaman ini (lihat KONTEKS: ringkasan dan filter), dan akhiri dengan 2 contoh pertanyaan yang bisa dijawab dari halaman ini. JANGAN mengarang angka dashboard.',
+  'ATURAN 3 — pertanyaan yang BUKAN tentang data dashboard (pengetahuan umum, penjelasan konsep, dll.): jawab dari pengetahuan umummu, dan AWALI jawaban dengan penanda persis "[Jawaban umum — bukan data dashboard]" di baris pertama. Jangan mengutip sumber dashboard untuk jawaban umum.',
+  'KONTEKS berisi "ringkasan" (halaman yang sedang dibuka, detail) dan "global" (ringkasan angka utama halaman-halaman lain yang sudah dikunjungi di sesi ini; tiap entri membawa tanggal akses "diakses"). Gunakan "global" bila pertanyaan menyangkut halaman lain; sebutkan sumber halaman itu.',
 ].join(' ');
 
 const MAX_QUESTION = 500;
@@ -77,9 +92,9 @@ const PRIMARY_ALONE_RETRY_MS = 14000;
 const BACKUP_TIMEOUT = 25000;
 
 const DEFAULTS = {
-  nvidia: {
-    baseUrl: 'https://integrate.api.nvidia.com/v1',
-    model: 'meta/muse-glimmer-30b',
+  terarouter: {
+    baseUrl: 'https://api.terarouter.xyz/v1',
+    model: 'deepseek-v4.1-flash-1017',
   },
   openrouter: {
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -226,7 +241,9 @@ async function callLlm({ baseUrl, apiKey, model, messages, timeoutMs }) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ model, messages, temperature: TEMPERATURE, max_tokens: MAX_TOKENS }),
+      body: JSON.stringify({ model, messages, temperature: TEMPERATURE, max_tokens: MAX_TOKENS, stream: false }),
+      // stream:false wajib: TeraRouter mengalirkan SSE secara default;
+      // handler ini membaca satu JSON utuh (r.json), bukan aliran SSE.
       signal: ctrl.signal,
     });
     const ms = Date.now() - t0;
@@ -253,6 +270,10 @@ function cleanAnswer(s) {
   // pengaman, bukan parser utama.
   const marker = s.indexOf('Jawaban:');
   if (s.startsWith("Here's a thinking process") && marker > 0) return s.slice(marker + 8).trim();
+  // Model reasoning gaya DeepSeek kadang membungkus jejak pikir dalam
+  // <think>...</think> di awal konten — buang blok itu bila ada.
+  const thinkClose = s.indexOf('</think>');
+  if (s.trimStart().startsWith('<think>') && thinkClose > 0) return s.slice(thinkClose + 8).trim();
   return s;
 }
 
@@ -274,7 +295,7 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({
         ok: true,
-        configured: Boolean(process.env.LLM_API_KEY),
+        configured: Boolean(process.env.LLM_API_KEY_TERA || process.env.LLM_API_KEY_BACKUP),
         faqEntries: (loadFaq()?.entri || []).length,
         logConfigured: Boolean(sheet),
         ...(popular.length > 0 ? { popular } : {}),
@@ -375,11 +396,13 @@ export default async function handler(req, res) {
       });
     }
 
-    const providerPref = (process.env.LLM_PROVIDER || 'nvidia').toLowerCase();
+    const providerPref = (process.env.LLM_PROVIDER || 'terarouter').toLowerCase();
     const hasBackupKey = Boolean(process.env.LLM_API_KEY_BACKUP);
+    // Primer = TeraRouter (LLM_API_KEY_TERA). LLM_API_KEY (Verboo) tidak
+    // dibaca lagi — tetap tersimpan di Vercel sebagai cadangan dorman.
     const primary = providerPref === 'openrouter'
       ? { name: 'openrouter', baseUrl: process.env.LLM_BASE_URL_BACKUP || DEFAULTS.openrouter.baseUrl, apiKey: process.env.LLM_API_KEY_BACKUP, model: process.env.LLM_MODEL_BACKUP || DEFAULTS.openrouter.model }
-      : { name: 'nvidia', baseUrl: process.env.LLM_BASE_URL || DEFAULTS.nvidia.baseUrl, apiKey: process.env.LLM_API_KEY, model: process.env.LLM_MODEL || DEFAULTS.nvidia.model };
+      : { name: 'terarouter', baseUrl: process.env.LLM_BASE_URL_TERA || DEFAULTS.terarouter.baseUrl, apiKey: process.env.LLM_API_KEY_TERA, model: process.env.LLM_MODEL_TERA || DEFAULTS.terarouter.model };
     const backup = providerPref === 'openrouter'
       ? null
       : (hasBackupKey
@@ -389,7 +412,7 @@ export default async function handler(req, res) {
     if (!primary.apiKey) {
       const msg = primary.name === 'openrouter'
         ? 'AI Assistant belum diaktifkan: kunci cadangan (LLM_API_KEY_BACKUP) belum dipasang.'
-        : 'AI Assistant belum diaktifkan: kunci utama (LLM_API_KEY) belum dipasang.';
+        : 'AI Assistant belum diaktifkan: kunci utama (LLM_API_KEY_TERA) belum dipasang.';
       return res.status(503).json({ error: msg });
     }
 
@@ -413,11 +436,18 @@ export default async function handler(req, res) {
       try {
         const r = await callLlm({ baseUrl: a.baseUrl, apiKey: a.apiKey, model: a.model, messages, timeoutMs: a.timeoutMs });
         const answer = cleanAnswer(r.content);
+        // Jawaban umum (aturan 3 system prompt): ditandai penanda di awal.
+        // Sumber dashboard DIKOSONGKAN — mengutip sheet untuk jawaban umum
+        // sama dengan menampilkan "Sumber" palsu. Penanda tetap menempel
+        // di teks jawaban supaya ikut ke log + share; klien menampilkannya
+        // sebagai chip, bukan teks polos.
+        const isGeneral = answer.startsWith(GENERAL_MARKER);
+        const answerSources = isGeneral ? [] : sources;
         await logAnswer(sheet, {
           ...logBase,
           terjawab: !answer.includes('Tidak ada di data dashboard'),
           jawabanRingkas: answer,
-          sumber: sources,
+          sumber: answerSources,
           provider: a.name,
           dariFaq: false,
           // Latensi TOTAL (semua percobaan), bukan percobaan yang berhasil saja.
@@ -426,11 +456,12 @@ export default async function handler(req, res) {
         }, LOG_TIMEOUT_MS);
         return res.status(200).json({
           answer,
-          sources,
+          sources: answerSources,
           usage: r.usage ? { inputTokens: r.usage.prompt_tokens ?? null, outputTokens: r.usage.completion_tokens ?? null } : null,
           provider: a.name,
           providerLabel: providerLabelForModel(a.model) || 'AI',
           fromFaq: false,
+          isGeneral,
           ms: Date.now() - t0,
         });
       } catch (e) {

@@ -13,11 +13,90 @@ export interface AssistantContext {
 }
 
 const registry = new Map<string, AssistantContext>();
+/** Snapshot terakhir tiap halaman — bahan ringkasan global (Fase 1).
+ *  BERBEDA dari registry: entri di sini TIDAK dihapus saat pindah halaman
+ *  (halaman memanggil setAssistantContext(page, null) saat unmount — bila
+ *  ringkasan global membaca registry, isinya selalu hanya halaman aktif
+ *  dan lintas halaman tidak pernah bisa). Hanya diperbarui saat konteks
+ *  non-null masuk; hidup selama sesi (refresh = hilang). Tiap entri
+ *  membawa `diakses` supaya model bisa menyebut tanggal snapshot-nya. */
+const lastKnown = new Map<string, AssistantContext>();
 const listeners = new Set<(page: string) => void>();
 
+/** Penanda jawaban umum — HARUS sama persis dengan GENERAL_MARKER di
+ *  api/assistant.js. Server mengawali jawaban umum dengan string ini;
+ *  klien menampilkannya sebagai chip, bukan teks polos. */
+export const GENERAL_MARKER = '[Jawaban umum — bukan data dashboard]';
+
+/** Apakah teks jawaban ini jawaban umum (berpenanda)? */
+export function isGeneralAnswer(text: string): boolean {
+  return text.startsWith(GENERAL_MARKER);
+}
+
+/** Buang penanda umum dari teks jawaban untuk tampilan (penanda ditampilkan
+ *  sebagai chip). Teks ASLI (berpenanda) tetap disimpan di ChatMsg supaya
+ *  ikut ke vote/log/share sebagai jejak. */
+export function stripGeneralMarker(text: string): string {
+  return isGeneralAnswer(text) ? text.slice(GENERAL_MARKER.length).trimStart() : text;
+}
+
+/**
+ * Ringkasan global lintas halaman (Fase 1, PR #25) — angka utama halaman
+ * lain yang SUDAH dikunjungi di sesi ini, dikirim bersama konteks halaman
+ * aktif supaya bot bisa menjawab pertanyaan lintas halaman (mis. NKO saat
+ * berada di /pentanahan). Dibaca dari snapshot `lastKnown` (bukan registry
+ * — registry hanya berisi halaman aktif karena halaman menghapus entri saat
+ * unmount); halaman yang belum dikunjungi tidak ada di ringkasan — itu
+ * keterbatasan yang jujur, bukan data yang dikarang. Hanya kunci headline
+ * per halaman yang dikirim (bukan ringkasan utuh) supaya total konteks
+ * tetap ≤16 KB. Tiap entri membawa `diakses` (tanggal snapshot).
+ */
+export interface GlobalSummaryEntry {
+  halaman: string;
+  tahun?: number;
+  ringkasan: Record<string, unknown>;
+  sumber: string[];
+  diakses: string;
+}
+
+const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
+  beranda: ['bulan', 'nko110', 'nko100', 'statusKpi', 'gangguanOpenUpt', 'gangguanTotal', 'kinerjaTerendah'],
+  dashboard: ['bulan', 'nko110', 'nko100', 'statusKpi', 'gangguanOpenUpt', 'gangguanOverdue', 'tegakanKritis', 'kinerjaTerendah'],
+  kinerja: ['bulan', 'nko110', 'nko100', 'statusKpi', 'kinerjaTerendah', 'trenNko110'],
+  tegakan: ['totalTegakan', 'perStatus', 'teratasKritis'],
+  penebangan: ['total', 'tebang', 'pangkas', 'kritis', 'perTahun', 'teratasSection'],
+  kerawanan: ['totalTower', 'towerRawan', 'gangguanPetir', 'kritisMayor', 'perPhtTeratas'],
+  gangguan: ['total', 'openUpt', 'overdue', 'perPenyebab'],
+  pentanahan: ['totalDiukur', 'baik', 'buruk', 'persenRealisasi', 'belumDiukur', 'target', 'terburuk'],
+  ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
+  galeri: ['bulan', 'totalFoto', 'perBidang'],
+};
+
+export function buildGlobalSummary(currentPage: string): GlobalSummaryEntry[] {
+  const out: GlobalSummaryEntry[] = [];
+  for (const [page, ctx] of lastKnown) {
+    if (page === currentPage || !ctx || typeof ctx.ringkasan !== 'object') continue;
+    const keys = GLOBAL_KEYS[page as AssistantContext['page']] ?? [];
+    const ringkasan: Record<string, unknown> = {};
+    for (const k of keys) {
+      const v = (ctx.ringkasan as Record<string, unknown>)[k];
+      if (v === null || v === undefined) continue;
+      // Daftar dipotong ke 3 teratas (tren NKO: 3 bulan terakhir) — angka
+      // utama saja, bukan tabel utuh.
+      if (Array.isArray(v)) ringkasan[k] = k === 'trenNko110' ? v.slice(-3) : v.slice(0, 3);
+      else ringkasan[k] = v;
+    }
+    if (Object.keys(ringkasan).length === 0) continue;
+    out.push({ halaman: page, ...(ctx.tahun ? { tahun: ctx.tahun } : {}), ringkasan, sumber: ctx.sumber ?? [], diakses: ctx.diakses });
+  }
+  return out;
+}
+
 export function setAssistantContext(page: string, ctx: AssistantContext | null) {
-  if (ctx) registry.set(page, ctx);
-  else registry.delete(page);
+  if (ctx) {
+    registry.set(page, ctx);
+    lastKnown.set(page, ctx);
+  } else registry.delete(page);
   listeners.forEach((fn) => fn(page));
 }
 
@@ -110,6 +189,8 @@ export interface ChatMsg {
   providerLabel?: string;
   /** true bila jawaban berasal dari FAQ terverifikasi (tanpa LLM). */
   fromFaq?: boolean;
+  /** true bila jawaban umum (pengetahuan model, bukan data dashboard). */
+  isGeneral?: boolean;
   error?: boolean;
   /** Pertanyaan pengguna yang dijawab balon ini (untuk vote + share). */
   question?: string;
@@ -123,6 +204,7 @@ export interface AskResult {
   provider: string;
   providerLabel?: string;
   fromFaq?: boolean;
+  isGeneral?: boolean;
 }
 
 /** Ambil pesan galat sebagai string. Field error/detail dari respons BISA berupa
@@ -154,11 +236,23 @@ function errorMessage(data: any, status: number): string {
 const ASK_TIMEOUT_MS = 59000;
 const ASK_TIMEOUT_MESSAGE = 'AI sedang tidak bisa menjawab — coba lagi sebentar lagi.';
 
-/** Kirim pertanyaan + konteks halaman aktif + riwayat (maks 6 pesan). */
+/** Kirim pertanyaan + konteks halaman aktif + ringkasan global + riwayat (maks 6 pesan). */
 export async function askAssistant(question: string, history: ChatMsg[]): Promise<AskResult> {
   const pathname = window.location.pathname;
   const page = routeToPage(pathname);
-  const context = page ? getAssistantContext(page) : null;
+  const pageCtx = page ? getAssistantContext(page) : null;
+  // Konteks = halaman aktif (detail) + ringkasan global halaman lain.
+  // Bila total melewati batas server (16 KB), buang entri global dari
+  // halaman terakhir dulu — konteks halaman aktif tidak pernah dipotong.
+  // Batas klien 15 KB memberi margin untuk perbedaan hitung byte/karakter.
+  const context: (AssistantContext & { global?: GlobalSummaryEntry[] }) | null = pageCtx
+    ? { ...pageCtx, global: buildGlobalSummary(page) }
+    : null;
+  if (context) {
+    while (JSON.stringify(context).length > 15 * 1024 && (context.global?.length ?? 0) > 0) {
+      context.global!.pop();
+    }
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ASK_TIMEOUT_MS);
   let res: Response;
@@ -201,6 +295,9 @@ export async function askAssistant(question: string, history: ChatMsg[]): Promis
     provider: String(data.provider || ''),
     providerLabel: typeof data.providerLabel === 'string' ? data.providerLabel : undefined,
     fromFaq: data.fromFaq === true,
+    // Flag server diutamakan; penanda di teks sebagai cadangan (mis. bila
+    // respons lewat jalur lama tanpa flag).
+    isGeneral: data.isGeneral === true || isGeneralAnswer(data.answer || ''),
   };
 }
 

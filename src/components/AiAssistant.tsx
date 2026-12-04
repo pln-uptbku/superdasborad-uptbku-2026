@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bot, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { askAssistant, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, PAGE_CAPABILITIES, routeToPage, sendVote, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { askAssistant, ChatMsg, dynamicSuggestions, fetchServerPopular, getAssistantContext, isGeneralAnswer, PAGE_CAPABILITIES, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
 import { clearMemory, loadMemory, popularQuestions, recordQA } from '../lib/assistant-memory';
@@ -120,7 +120,7 @@ export default function AiAssistant() {
     setLoading(true);
     try {
       const r = await askAssistant(q, messages);
-      setMessages((m) => [...m, { role: 'assistant', content: r.answer, sources: r.sources, provider: r.provider, providerLabel: r.providerLabel, fromFaq: r.fromFaq, question: q }]);
+      setMessages((m) => [...m, { role: 'assistant', content: r.answer, sources: r.sources, provider: r.provider, providerLabel: r.providerLabel, fromFaq: r.fromFaq, isGeneral: r.isGeneral, question: q }]);
       // Inkubasi 1 — catat di memori perangkat (jawaban error tidak dicatat).
       setMemory(recordQA({ q, a: r.answer, page, answered: !r.answer.includes('Tidak ada di data dashboard'), sources: r.sources, providerLabel: r.providerLabel, fromFaq: r.fromFaq }));
     } catch (e) {
@@ -158,6 +158,7 @@ export default function AiAssistant() {
       filterText: filterText(),
       diakses: todayId(),
       fromFaq: m.fromFaq ?? false,
+      isGeneral: m.isGeneral ?? isGeneralAnswer(m.content),
       providerLabel: m.providerLabel,
       ctx: getAssistantContext(page),
     });
@@ -279,7 +280,8 @@ export default function AiAssistant() {
               <div className="text-xs t-muted leading-relaxed">
                 <p className="mb-2">
                   Halo! Saya asisten data dashboard UPT Bengkulu (demo). Saya menjawab dari data yang tampil di
-                  halaman ini — lengkap dengan sumbernya. Ketuk <b>?</b> di atas untuk melihat semua yang bisa ditanyakan.
+                  halaman ini — lengkap dengan sumbernya — dan bisa juga menjawab pertanyaan umum (ditandai jelas).
+                  Ketuk <b>?</b> di atas untuk melihat semua yang bisa ditanyakan.
                 </p>
                 {suggestions.length > 0 && (
                   <div className="flex flex-wrap gap-2 mt-2">
@@ -308,7 +310,11 @@ export default function AiAssistant() {
                 )}
               </div>
             )}
-            {messages.map((m, i) => (
+            {messages.map((m, i) => {
+              // Jawaban umum: penanda di teks diganti chip yang mudah
+              // terlihat; isi jawaban ditampilkan tanpa penanda mentahnya.
+              const general = m.role === 'assistant' && !m.error && (m.isGeneral ?? isGeneralAnswer(m.content));
+              return (
               <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed"
                   style={m.role === 'user'
@@ -316,10 +322,12 @@ export default function AiAssistant() {
                     : m.error
                       ? { background: 'rgba(255,59,59,0.12)', border: '1px solid rgba(255,59,59,0.4)', color: 'var(--text)' }
                       : { background: 'var(--bg)', border: '1px solid var(--card-border)', color: 'var(--text)' }}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{m.role === 'assistant' ? renderRich(m.content) : m.content}</div>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{m.role === 'assistant' ? renderRich(general ? stripGeneralMarker(m.content) : m.content) : m.content}</div>
                   {m.role === 'assistant' && !m.error && (
                     <div className="mt-1.5 text-[11px] t-muted">
-                      {m.sources && m.sources.length > 0 && <>Sumber: {m.sources.join(' · ')}</>}
+                      {general
+                        ? <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ background: 'rgba(232,147,12,0.16)', color: '#B45309', border: '1px solid rgba(232,147,12,0.45)' }} title="Jawaban dari pengetahuan umum model AI, bukan dari data dashboard">Jawaban umum — bukan data dashboard</span>
+                        : <>{m.sources && m.sources.length > 0 && <>Sumber: {m.sources.join(' · ')}</>}</>}
                       {m.fromFaq
                         ? <span className="ml-2 text-[10px] font-bold" style={{ color: '#2E7D32' }} title="Jawaban terverifikasi admin (FAQ)">✓ dari FAQ terverifikasi</span>
                         : <ProviderBadge provider={m.provider} providerLabel={m.providerLabel} />}
@@ -363,7 +371,8 @@ export default function AiAssistant() {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
             {loading && (
               <div className="flex justify-start">
                 <div className="rounded-2xl px-3 py-2 text-sm t-muted"
@@ -387,7 +396,7 @@ export default function AiAssistant() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') send(); }}
               maxLength={500}
-              placeholder="Tanya data halaman ini…"
+              placeholder="Tanya data halaman ini atau hal umum…"
               disabled={loading}
               className="flex-1 min-w-0 rounded-full px-3 py-2 text-sm outline-none"
               style={{ background: 'var(--bg)', border: '1px solid var(--card-border)', color: 'var(--text)' }}
@@ -400,8 +409,8 @@ export default function AiAssistant() {
             </button>
           </div>
           <div className="shrink-0 px-3 pb-2 text-[10px] t-muted text-center">
-            Demo — jawaban hanya dari data halaman ini &amp; bisa salah; cek sumbernya.
-            <br />Jangan mengetik data pribadi — bot ini hanya menjawab data dashboard.
+            Demo — jawaban dashboard bersumber dari data halaman; jawaban umum ditandai jelas dan bisa salah.
+            <br />Jangan mengetik data pribadi.
           </div>
         </div>
       )}
