@@ -183,9 +183,9 @@ export default function AiAssistant() {
       try {
         const r = await askImage(q);
         recordImageMade();
-        setMessages((m) => [...m, { role: 'assistant', content: '', image: r.image, isImage: true, isGeneral: true, provider: 'terarouter', providerLabel: 'Qwen', question: q }]);
+        setMessages((m) => [...m, { role: 'assistant', content: '', image: r.image, isImage: true, isGeneral: true, provider: 'terarouter', providerLabel: 'Agnes', question: q }]);
         // Inkubasi 1 — catat di memori perangkat (teks ringkas saja).
-        setMemory(recordQA({ q, a: 'Gambar dibuat AI.', page, answered: true, sources: [], providerLabel: 'Qwen' }));
+        setMemory(recordQA({ q, a: 'Gambar dibuat AI.', page, answered: true, sources: [], providerLabel: 'Agnes' }));
       } catch (e) {
         setMessages((m) => [...m, { role: 'assistant', content: e instanceof Error ? e.message : 'Gagal membuat gambar.', error: true }]);
       } finally {

@@ -2,14 +2,18 @@
 //   -> { image: "data:image/png;base64,...", model, ms }
 // GET  /api/gambar -> { ok, configured, model }
 //
-// Model: qwen-image-3:venice (TERMURAH di TeraRouter, $0,0300/gambar —
-// lihat https://terarouter.xyz/models, dicek 4 Des 2026). Kunci SAMA
-// dengan chat: LLM_API_KEY_TERA (diset user di Vercel, Production +
+// Model: agnes-image-2.5-flash (GRATIS di TeraRouter, Rp0/gambar —
+// SATU-SATUNYA model gambar gratis, dipelajari dari halaman Image Tool
+// https://app.terarouter.xyz/image-tool, 4 Des 2026; syaratnya saldo
+// wallet >= Rp10.000. Model sebelumnya qwen-image-3:venice (Rp540/
+// gambar) diganti 4 Des 2026 karena kunci LLM_API_KEY_TERA ditolak
+// untuk venice: HTTP 403 "access denied: this API key is not permitted
+// to use image generation". Kunci SAMA dengan chat: LLM_API_KEY_TERA (diset user di Vercel, Production +
 // Preview); env var baru TIDAK diperlukan. Base URL sama:
 // LLM_BASE_URL_TERA (default https://api.terarouter.xyz/v1).
 // Endpoint mengikuti standar OpenAI: POST /v1/images/generations
 // { model, prompt, size, n, response_format } -> data[0].b64_json
-// (atau url sementara) — lihat docs.terarouter.xyz/docs/gateway/images.
+// (atau url sementara) — lihat app.terarouter.xyz/docs#images.
 // PENGAMAN BIAYA (bagian dari spesifikasi, bukan tambahan): hanya
 // dipanggil untuk permintaan gambar eksplisit (deteksi di klien —
 // src/lib/assistant.ts isImageRequest); 1 gambar per permintaan (n: 1,
@@ -20,7 +24,7 @@
 // terlihat di halaman usage TeraRouter. Kunci TIDAK PERNAH ada di
 // kode/repo/bundle — hanya env var Vercel.
 
-const IMAGE_MODEL = 'qwen-image-3:venice'; // $0,0300/gambar (termurah)
+const IMAGE_MODEL = 'agnes-image-2.5-flash'; // Rp0/gambar (gratis)
 const IMAGE_SIZE = '1024x1024';
 const MAX_PROMPT = 500; // sama seperti pertanyaan teks
 const IMAGE_TIMEOUT_MS = 50000; // 1 percobaan, 50 dtk — di bawah maxDuration 60 (vercel.json)
