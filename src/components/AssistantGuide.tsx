@@ -36,7 +36,8 @@ export default function AssistantGuide({ page, popular, history, onAsk, onClearH
       <div>
         <div className="font-extrabold mb-1">Apa saja yang bisa ditanyakan?</div>
         <p className="text-xs t-muted leading-relaxed">
-          Saya hanya menjawab dari data dashboard UPT Bengkulu — lengkap dengan sumbernya.
+          Saya menjawab dari data dashboard UPT Bengkulu — lengkap dengan sumbernya — dan bisa juga
+          menjawab pertanyaan umum (ditandai jelas).
           Ketuk contoh di halaman ini untuk langsung bertanya; contoh halaman lain akan membuka halaman itu dulu.
         </p>
       </div>
@@ -116,7 +117,7 @@ export default function AssistantGuide({ page, popular, history, onAsk, onClearH
 
       <div className="text-[11px] t-muted leading-relaxed rounded-xl p-3"
         style={{ background: 'var(--bg)', border: '1px solid var(--card-border)' }}>
-        Jangan mengetik data pribadi (nama, nomor HP, email) — bot ini hanya menjawab data dashboard.
+        Jangan mengetik data pribadi (nama, nomor HP, email).
         Pertanyaan yang mengandung data pribadi tidak disimpan.
       </div>
     </div>

@@ -21,6 +21,7 @@ import { X } from 'lucide-react';
 import { EXPORT_W, EXPORT_H, XKpis, XSection, XTable } from './export';
 import { themeFor } from './ultgPdf';
 import type { AssistantContext } from './assistant';
+import { stripGeneralMarker } from './assistant';
 
 export interface ShareEntry {
   question: string;
@@ -33,6 +34,8 @@ export interface ShareEntry {
   /** Tanggal akses data, YYYY-MM-DD. */
   diakses: string;
   fromFaq: boolean;
+  /** true bila jawaban umum (pengetahuan model, bukan data dashboard). */
+  isGeneral?: boolean;
   providerLabel?: string;
   /** Konteks halaman saat bertanya (untuk kartu KPI). */
   ctx: AssistantContext | null;
@@ -113,9 +116,13 @@ function ShareSheetInner({ entry, th, artOk, setArtOk }: {
 }) {
   const now = new Date();
   const kpis = shareKpis(entry.ctx);
-  const answer = entry.answer.length > MAX_ANSWER_CHARS
-    ? `${entry.answer.slice(0, MAX_ANSWER_CHARS)}… (dipotong — jawaban lengkap ada di chat)`
-    : entry.answer;
+  // Jawaban umum: penanda di teks dibuang (ditampilkan sebagai label
+  // bagian + catatan kaki), BUKAN sebagai "Sumber" — jawaban umum tidak
+  // bersumber dari sheet dashboard mana pun.
+  const rawAnswer = stripGeneralMarker(entry.answer);
+  const answer = rawAnswer.length > MAX_ANSWER_CHARS
+    ? `${rawAnswer.slice(0, MAX_ANSWER_CHARS)}… (dipotong — jawaban lengkap ada di chat)`
+    : rawAnswer;
   const sourceRows: React.ReactNode[][] = [
     ...entry.sources.map((s) => [s, 'Sheet/tab dashboard'] as React.ReactNode[]),
     ['Filter aktif', entry.filterText],
@@ -162,18 +169,20 @@ function ShareSheetInner({ entry, th, artOk, setArtOk }: {
         <XSection title="Pertanyaan" right={entry.pageLabel} height={estHeight(entry.question)}>
           <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{entry.question}</div>
         </XSection>
-        <XSection title="Jawaban" right={entry.fromFaq ? '✓ dari FAQ terverifikasi' : `Powered by ${entry.providerLabel || 'AI'}`} height={estHeight(answer)}>
+        <XSection title="Jawaban" right={entry.fromFaq ? '✓ dari FAQ terverifikasi' : entry.isGeneral ? 'Jawaban umum — bukan data dashboard' : `Powered by ${entry.providerLabel || 'AI'}`} height={estHeight(answer)}>
           <div style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{renderRich(answer)}</div>
         </XSection>
-        {kpis.length > 0 && (
+        {kpis.length > 0 && !entry.isGeneral && (
           <XKpis items={kpis.map((k) => ({ label: k.label, value: k.value }))} />
         )}
-        <XTable title="Sumber data" headers={['Sumber', 'Keterangan']} rows={sourceRows} widths={['42%', '58%']} />
+        <XTable title={entry.isGeneral ? 'Keterangan' : 'Sumber data'} headers={entry.isGeneral ? ['Keterangan', 'Nilai'] : ['Sumber', 'Keterangan']} rows={sourceRows} widths={['42%', '58%']} />
       </div>
       {/* Footer gaya poster: pita merah + slogan + identitas. */}
       <div style={{ background: '#CE1126', borderRadius: 8, padding: '5px 12px', marginTop: 10, display: 'flex', justifyContent: 'space-between', gap: 12, flexShrink: 0 }}>
         <div style={{ fontSize: 9, color: '#ffffff', lineHeight: 1.4, maxWidth: 380 }}>
-          <b>CATATAN:</b> Jawaban hanya dari data yang tampil di dashboard · Cek sumbernya bila ragu
+          <b>CATATAN:</b> {entry.isGeneral
+            ? 'Jawaban umum dari pengetahuan model AI — bukan data dashboard · Periksa kebenarannya bila ragu'
+            : 'Jawaban hanya dari data yang tampil di dashboard · Cek sumbernya bila ragu'}
         </div>
         <div style={{ textAlign: 'right', color: '#ffffff', flexShrink: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 700, fontStyle: 'italic' }}>{th.slogan}</div>
