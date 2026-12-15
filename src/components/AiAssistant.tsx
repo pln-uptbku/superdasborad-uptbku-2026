@@ -11,7 +11,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bot, Download, FileText, HelpCircle, Image as ImageIcon, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { askAssistant, askImage, cannedGreeting, cannedIdentity, cannedThanks, canRequestImage, ChatMsg, dynamicSuggestions, fetchServerPopular, gambarCountToday, getAssistantContext, IMAGE_CHIP_LABEL, IMAGE_DAILY_LIMIT, IMAGE_LIMIT_MESSAGE, isGeneralAnswer, isGreetingOnly, isIdentityOnly, isImageRequest, isThanksOnly, PAGE_CAPABILITIES, recordImageMade, routeToPage, sendVote, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { askAssistant, askImage, cannedGreeting, cannedIdentity, cannedThanks, canRequestImage, ChatMsg, dynamicSuggestions, fetchServerPopular, gambarCountToday, getAssistantContext, hasAssistantData, hasPageData, hydrateGlobalSnapshot, IMAGE_CHIP_LABEL, IMAGE_DAILY_LIMIT, IMAGE_LIMIT_MESSAGE, isGeneralAnswer, isGreetingOnly, isIdentityOnly, isImageRequest, isThanksOnly, PAGE_CAPABILITIES, recordImageMade, routeToPage, sendVote, setPreloadContext, stripGeneralMarker, subscribeAssistantContext, todayId } from '../lib/assistant';
+import { ALL_SOURCE_KEYS, buildGaleriContext, buildPentanahanContext, buildSyncPreloadContexts, buildUltgContext } from '../lib/assistant-global';
+import type { PreloadSources } from '../lib/assistant-global';
+import { useData } from '../lib/data';
 import AssistantShareSheet from '../lib/assistantShare';
 import type { ShareEntry } from '../lib/assistantShare';
 import { clearMemory, clearVisitorName, detectNameSet, isForgetName, loadMemory, loadVisitorName, popularQuestions, recordQA, saveVisitorName } from '../lib/assistant-memory';
@@ -40,12 +43,16 @@ function ProviderBadge({ provider, providerLabel }: { provider?: string; provide
 export default function AiAssistant() {
   const { pathname } = useLocation();
   const page = routeToPage(pathname);
+  const { state: dataState, ensure } = useData();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   // true bila yang sedang ditunggu adalah GAMBAR (teks status berbeda).
   const [loadingImage, setLoadingImage] = useState(false);
+  // Teks status khusus (mis. "Memuat data semua halaman…" saat pertanyaan
+  // data menunggu preload selesai) — null = teks bawaan.
+  const [loadingText, setLoadingText] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +114,109 @@ export default function AiAssistant() {
       setFaqPola(entri.slice(0, 3).map((e: any) => String(e?.pola?.[0] || '')).filter(Boolean));
     });
   }, [open, faqLoaded]);
+  // PR #31 (A+B) — preload semua halaman + snapshot perangkat.
+  // Snapshot di-hydrate sekali saat widget mount supaya lintas halaman
+  // langsung bisa sesudah reload; preload live menimpanya begitu selesai.
+  useEffect(() => { hydrateGlobalSnapshot(); }, []);
+  const preloadStarted = useRef(false);
+  const ultgStarted = useRef(false);
+  const galeriStarted = useRef(false);
+  const asyncPending = useRef({ ultg: false, galeri: false, pentanahan: false });
+  const preloadPending = useRef(false);
+  const builtSig = useRef('');
+  const dataStateRef = useRef(dataState);
+  dataStateRef.current = dataState;
+  // Preload dianggap selesai bila semua sumber sudah settle (ok/error) dan
+  // builder async (ULTG/Galeri) selesai — dihitung ulang di tiap perubahan
+  // sumber DAN saat builder async selesai, supaya send() tidak menunggu
+  // sia-sia sampai timeout.
+  // Sumber yang memblokir "preload selesai": kerawanan penuh (~60 dtk)
+  // dan rekapGangguan tetap di-ensure untuk menghangatkan cache halaman,
+  // tapi tidak menahan kirim — headline kerawanan dibangun dari
+  // kerawananMap (A:AD) yang jauh lebih cepat.
+  const BLOCKING_KEYS = ALL_SOURCE_KEYS.filter((k) => k !== 'kerawanan' && k !== 'rekapGangguan');
+  const recomputePending = () => {
+    preloadPending.current = preloadStarted.current && (
+      BLOCKING_KEYS.some((k) => {
+        const s = dataStateRef.current[k].status;
+        return s === 'idle' || s === 'loading';
+      })
+      || asyncPending.current.ultg || asyncPending.current.galeri || asyncPending.current.pentanahan);
+  };
+  // Bangun konteks preload dari sumber yang sudah ok + mulai builder
+  // Galeri begitu daftar foldernya siap (sekali per sesi). Dipanggil saat
+  // panel dibuka DAN tiap sumber berubah — panggilan saat panel dibuka
+  // penting bila semua sumber sudah termuat sebelum panel dibuka
+  // (dataState tidak berubah lagi sesudah itu).
+  const buildFromState = () => {
+    const ds = dataStateRef.current;
+    const sig = ALL_SOURCE_KEYS.map((k) => ds[k].updatedAt?.getTime() ?? ds[k].status).join('|');
+    if (sig !== builtSig.current) {
+      builtSig.current = sig;
+      const src: PreloadSources = {
+        nko: ds.nko.data, tegakan: ds.tegakan.data,
+        penebangan: ds.penebangan.data, kerawanan: ds.kerawanan.data,
+        kerawananMap: ds.kerawananMap.data,
+        gangguan: ds.gangguan.data, pentanahan: ds.pentanahan.data,
+        galeri: ds.galeri.data,
+      };
+      const built = buildSyncPreloadContexts(src);
+      for (const [p, ctx] of Object.entries(built)) {
+        if (ctx) setPreloadContext(p, ctx);
+      }
+    }
+    if (!galeriStarted.current && ds.galeri.status === 'ok' && ds.galeri.data) {
+      galeriStarted.current = true;
+      asyncPending.current.galeri = true;
+      buildGaleriContext(ds.galeri.data)
+        .then((ctx) => { if (ctx) setPreloadContext('galeri', ctx); })
+        .catch(() => { /* Galeri gagal preload — halaman lain tetap jalan */ })
+        .finally(() => { asyncPending.current.galeri = false; recomputePending(); });
+    }
+    recomputePending();
+  };
+  // Panel dibuka pertama kali: muat SEMUA sumber di latar belakang (sekali
+  // per sesi; ensure() hanya memuat yang masih idle — yang sudah termuat
+  // dari kunjungan halaman tidak di-fetch ulang) + builder async ULTG
+  // (halaman ULTG memuat datanya sendiri di luar DataProvider).
+  useEffect(() => {
+    if (!open || preloadStarted.current) return;
+    preloadStarted.current = true;
+    preloadPending.current = true;
+    // Sumber ringan/penentu headline dulu; sumber berat (export MB-an:
+    // tegakan, kerawanan penuh, pentanahan penuh, rekapGangguan) menyusul
+    // 4 dtk kemudian supaya badai ~30 request bersamaan ke Google Sheets
+    // tidak memperlambat semuanya (export bersamaan terukur melambat
+    // berkali lipat). Tetap sekali per sesi, tetap di latar belakang.
+    const HEAVY_KEYS: typeof ALL_SOURCE_KEYS = ['tegakan', 'kerawanan', 'pentanahan', 'rekapGangguan'];
+    for (const k of ALL_SOURCE_KEYS) if (!HEAVY_KEYS.includes(k)) ensure(k);
+    setTimeout(() => { for (const k of HEAVY_KEYS) ensure(k); }, 4000);
+    buildFromState();
+    // Pentanahan jalur cepat (tab tahun default saja) — loader penuh
+    // 3 fase bisa lewat batas tunggu kirim di bawah beban preload.
+    if (!hasPageData('pentanahan')) {
+      asyncPending.current.pentanahan = true;
+      buildPentanahanContext()
+        .then((ctx) => { if (ctx) setPreloadContext('pentanahan', ctx); })
+        .catch(() => { /* jalur cepat gagal — builder sinkron menyusul */ })
+        .finally(() => { asyncPending.current.pentanahan = false; recomputePending(); });
+    }
+    if (!ultgStarted.current) {
+      ultgStarted.current = true;
+      asyncPending.current.ultg = true;
+      buildUltgContext()
+        .then((ctx) => { if (ctx) setPreloadContext('ultg', ctx); })
+        .catch(() => { /* ULTG gagal preload — halaman lain tetap jalan */ })
+        .finally(() => { asyncPending.current.ultg = false; recomputePending(); });
+    }
+  }, [open, ensure]);
+  // Sumber berubah sesudah preload mulai: bangun ulang konteks preload.
+  // Tanda tangan updatedAt di buildFromState mencegah bangun ulang sia-sia.
+  useEffect(() => {
+    if (!preloadStarted.current) return;
+    buildFromState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataState]);
   // Saran dinamis (Inkubasi 1, §5.2) — dibangkitkan dari konteks halaman
   // yang sedang dimuat; ctxVersion memaksa render ulang saat registry berubah.
   const ctx = getAssistantContext(page);
@@ -194,15 +304,40 @@ export default function AiAssistant() {
       }
       return;
     }
-    if (!getAssistantContext(page)) {
-      setMessages((m) => [...m,
-        { role: 'user', content: q },
-        { role: 'assistant', content: 'Data halaman ini belum dimuat — coba tekan Refresh Data, lalu tanya lagi.', error: true }]);
-      return;
-    }
+    // PR #31 — pertanyaan data menunggu preload semua halaman selesai
+    // (maks. 15 dtk) supaya ringkasan global lengkap sebelum dikirim;
+    // sesudah itu kirim dengan yang sudah siap. Sapaan/identitas/gambar
+    // sudah kembali di cabang lokal di atas dan TIDAK PERNAH menunggu;
+    // pantun/lelucon (jawaban umum, tanpa konteks data) juga tidak menunggu.
+    const needsData = !/pantun|lelucon|bercanda|jenaka/i.test(q);
+    // Topik halaman yang ditanyakan (bila terdeteksi): tunggu hanya
+    // sampai data halaman itu siap — bukan seluruh preload — dan tidak
+    // menunggu sama sekali bila snapshot/preload topik itu sudah ada.
+    const topicPage = /pentanahan|grounding/i.test(q) ? 'pentanahan'
+      : /penebangan|tebang|pangkas/i.test(q) ? 'penebangan'
+      : /kerawanan|rawan/i.test(q) ? 'kerawanan'
+      : /tegakan/i.test(q) ? 'tegakan'
+      : /galeri|foto/i.test(q) ? 'galeri'
+      : /ultg|lahat|pekalongan/i.test(q) ? 'ultg'
+      : /gangguan|trip|reclose/i.test(q) ? 'gangguan'
+      : /kinerja|nko|kpi/i.test(q) ? 'kinerja'
+      : null;
     setMessages((m) => [...m, { role: 'user', content: q }]);
     setLoading(true);
     try {
+      if (needsData && preloadPending.current && !(topicPage && hasPageData(topicPage))) {
+        setLoadingText('Memuat data semua halaman…');
+        const t0 = Date.now();
+        while (preloadPending.current && !(topicPage && hasPageData(topicPage)) && Date.now() - t0 < 15000) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        setLoadingText(null);
+      }
+      if (!hasAssistantData(page)) {
+        setMessages((m) => [...m,
+          { role: 'assistant', content: 'Data halaman ini belum dimuat — coba tekan Refresh Data, lalu tanya lagi.', error: true }]);
+        return;
+      }
       // Riwayat yang dikirim ke LLM TIDAK memuat nama yang sudah dilupakan.
       const forgotten = [...forgottenNames.current];
       const hist = forgotten.length
@@ -216,6 +351,7 @@ export default function AiAssistant() {
       setMessages((m) => [...m, { role: 'assistant', content: e instanceof Error ? e.message : 'Gagal menghubungi AI.', error: true }]);
     } finally {
       setLoading(false);
+      setLoadingText(null);
     }
   }
 
@@ -346,7 +482,7 @@ export default function AiAssistant() {
             <div className="min-w-0 flex-1 leading-tight">
               <div className="font-extrabold text-sm">Bot-BISA</div>
               <div className="text-[11px] opacity-80">
-                {loading ? (loadingImage ? `Membuat gambar… ${elapsed} dtk` : `Memikirkan jawaban… ${elapsed} dtk`) : 'Bot Assistant UPT Bengkulu · demo'}
+                {loading ? (loadingImage ? `Membuat gambar… ${elapsed} dtk` : loadingText ? `${loadingText} ${elapsed} dtk` : `Memikirkan jawaban… ${elapsed} dtk`) : 'Bot Assistant UPT Bengkulu · demo'}
               </div>
             </div>
             <button type="button" onClick={() => setShowGuide((v) => !v)} aria-label="Apa saja yang bisa ditanyakan?" title="Apa saja yang bisa ditanyakan?" className="p-1 rounded-lg hover:bg-white/20">
@@ -488,7 +624,7 @@ export default function AiAssistant() {
                   <span className="inline-flex gap-1">
                     <span className="animate-bounce">•</span><span className="animate-bounce" style={{ animationDelay: '0.15s' }}>•</span><span className="animate-bounce" style={{ animationDelay: '0.3s' }}>•</span>
                   </span>
-                  <span className="ml-2">{loadingImage ? 'Membuat gambar… (biasanya 10–30 dtk)' : 'Mencari di data halaman…'}</span>
+                  <span className="ml-2">{loadingImage ? 'Membuat gambar… (biasanya 10–30 dtk)' : loadingText ?? 'Mencari di data halaman…'}</span>
                 </div>
               </div>
             )}
