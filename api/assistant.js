@@ -4,16 +4,21 @@
 //   -> { answer, sources, usage, provider, providerLabel, ms }
 // GET  /api/assistant -> { ok, configured }
 //
-// Primer: TeraRouter — DeepSeek deepseek-v4.1-flash-1017, kunci dari env
-// var LLM_API_KEY_TERA (diset user di Vercel, Production + Preview).
-// Override (bila perlu): LLM_BASE_URL_TERA (default
-// https://api.terarouter.xyz/v1) + LLM_MODEL_TERA.
-// Cadangan: slot "openrouter" — kunci dari LLM_API_KEY_BACKUP (saat ini
-// berisi kunci numes.ai + model deepseek/deepseek-v4.1-flash:free; nama
-// slot hanya label, nilainya dari env var). Bila primer gagal (error HTTP
-// / timeout / tanpa respons) -> coba cadangan SEKALI. Bila kunci cadangan
-// tidak ada -> jalan TeraRouter-only.
-//   LLM_PROVIDER=openrouter memaksa cadangan sebagai primer.
+// Primer: vAPI Router — Dolphin deepseek-v4.1-flash, kunci dari env var
+// LLM_API_KEY_VAPI (kunci hybrid Compute -> Router balance, diset user di
+// Vercel, Production + Preview). Override: LLM_BASE_URL_VAPI (default
+// https://router.vapinetwork.ai/v1) + LLM_MODEL_VAPI. Dipilih 15 Des 2026:
+// median 1,75 dtk, rentang sempit, termurah, belum pernah stall di tes.
+// Urutan failover: Dolphin (vAPI) -> TeraRouter (DeepSeek
+// deepseek-v4.1-flash-1017, kunci LLM_API_KEY_TERA) -> Venice
+// venice/deepseek-v4-1-flash (vAPI, kunci yang sama; override
+// LLM_MODEL_VAPI_BACKUP). Venice terakhir: private tapi paling jitter
+// dan pernah tumbang seharian (402 upstream, 8 Des 2026). Bila satu jalur
+// gagal (error HTTP / timeout / tanpa respons) -> lanjut jalur berikut.
+// Tanpa LLM_API_KEY_VAPI, TeraRouter tetap primer (perilaku lama,
+// aman sebelum kunci vAPI dipasang); slot lama "openrouter"/numes
+// (LLM_API_KEY_BACKUP) tidak lagi dipakai.
+//   LLM_PROVIDER=terarouter memaksa TeraRouter sebagai primer.
 //   LLM_API_KEY (kunci Verboo/GLM) TIDAK lagi dibaca — dibiarkan utuh di
 // Vercel sebagai cadangan dorman, bukan dihapus.
 // Response selalu membawa `provider` (slot yang akhirnya menjawab) dan
@@ -88,19 +93,21 @@ const DAILY_CAP = 500; // global per hari
 // Total 52 dtk + tulis log (maks. 1,5 dtk, hanya bila Sheet terkonfigurasi)
 // + overhead tetap di bawah maxDuration 60 dtk; klien menunggu maks. 59 dtk
 // (lihat ASK_TIMEOUT_MS di src/lib/assistant.ts).
-const PRIMARY_TIMEOUT_WITH_BACKUP = 30000;
+const PRIMARY_TIMEOUT_WITH_BACKUP = 15000;
 const PRIMARY_ALONE_FIRST_MS = 38000;
 const PRIMARY_ALONE_RETRY_MS = 14000;
-const BACKUP_TIMEOUT = 25000;
+const BACKUP_TIMEOUT = 20000;
+const LAST_TIMEOUT = 20000;
 
 const DEFAULTS = {
+  vapi: {
+    baseUrl: 'https://router.vapinetwork.ai/v1',
+    model: 'dolphin/deepseek-v4.1-flash',
+    backupModel: 'venice/deepseek-v4-1-flash',
+  },
   terarouter: {
     baseUrl: 'https://api.terarouter.xyz/v1',
     model: 'deepseek-v4.1-flash-1017',
-  },
-  openrouter: {
-    baseUrl: 'https://openrouter.ai/api/v1',
-    model: 'dealignai/deepseek-v4.1-flash-uncensored-fp8:free',
   },
 };
 
@@ -342,7 +349,7 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({
         ok: true,
-        configured: Boolean(process.env.LLM_API_KEY_TERA || process.env.LLM_API_KEY_BACKUP),
+        configured: Boolean(process.env.LLM_API_KEY_VAPI || process.env.LLM_API_KEY_TERA),
         faqEntries: (loadFaq()?.entri || []).length,
         logConfigured: Boolean(sheet),
         ...(popular.length > 0 ? { popular } : {}),
@@ -443,24 +450,24 @@ export default async function handler(req, res) {
       });
     }
 
-    const providerPref = (process.env.LLM_PROVIDER || 'terarouter').toLowerCase();
-    const hasBackupKey = Boolean(process.env.LLM_API_KEY_BACKUP);
-    // Primer = TeraRouter (LLM_API_KEY_TERA). LLM_API_KEY (Verboo) tidak
-    // dibaca lagi — tetap tersimpan di Vercel sebagai cadangan dorman.
-    const primary = providerPref === 'openrouter'
-      ? { name: 'openrouter', baseUrl: process.env.LLM_BASE_URL_BACKUP || DEFAULTS.openrouter.baseUrl, apiKey: process.env.LLM_API_KEY_BACKUP, model: process.env.LLM_MODEL_BACKUP || DEFAULTS.openrouter.model }
-      : { name: 'terarouter', baseUrl: process.env.LLM_BASE_URL_TERA || DEFAULTS.terarouter.baseUrl, apiKey: process.env.LLM_API_KEY_TERA, model: process.env.LLM_MODEL_TERA || DEFAULTS.terarouter.model };
-    const backup = providerPref === 'openrouter'
-      ? null
-      : (hasBackupKey
-        ? { name: 'openrouter', baseUrl: process.env.LLM_BASE_URL_BACKUP || DEFAULTS.openrouter.baseUrl, apiKey: process.env.LLM_API_KEY_BACKUP, model: process.env.LLM_MODEL_BACKUP || DEFAULTS.openrouter.model }
-        : null);
+    const providerPref = (process.env.LLM_PROVIDER || '').toLowerCase();
+    // Primer = vAPI/Dolphin bila kuncinya ada; TeraRouter jadi cadangan.
+    // Tanpa kunci vAPI (atau LLM_PROVIDER=terarouter) urutannya dibalik,
+    // jadi perilaku lama bertahan sampai kunci vAPI dipasang di Vercel.
+    // LLM_API_KEY (Verboo) tidak dibaca — cadangan dorman di Vercel.
+    const vapiSlot = { name: 'vapi', baseUrl: process.env.LLM_BASE_URL_VAPI || DEFAULTS.vapi.baseUrl, apiKey: process.env.LLM_API_KEY_VAPI, model: process.env.LLM_MODEL_VAPI || DEFAULTS.vapi.model };
+    const teraSlot = { name: 'terarouter', baseUrl: process.env.LLM_BASE_URL_TERA || DEFAULTS.terarouter.baseUrl, apiKey: process.env.LLM_API_KEY_TERA, model: process.env.LLM_MODEL_TERA || DEFAULTS.terarouter.model };
+    const veniceSlot = { ...vapiSlot, name: 'vapi-venice', model: process.env.LLM_MODEL_VAPI_BACKUP || DEFAULTS.vapi.backupModel };
+    // Rantai failover Dolphin -> TeraRouter -> Venice. LLM_PROVIDER=
+    // terarouter memutar urutan jadi TeraRouter -> Dolphin -> Venice.
+    // Slot tanpa kunci dilewati; Venice ikut hilang bila kunci vAPI absen.
+    const chain = (providerPref === 'terarouter'
+      ? [teraSlot, vapiSlot, veniceSlot]
+      : [vapiSlot, teraSlot, veniceSlot]).filter((slot) => slot.apiKey);
+    const primary = chain[0] || teraSlot;
 
     if (!primary.apiKey) {
-      const msg = primary.name === 'openrouter'
-        ? 'AI Assistant belum diaktifkan: kunci cadangan (LLM_API_KEY_BACKUP) belum dipasang.'
-        : 'AI Assistant belum diaktifkan: kunci utama (LLM_API_KEY_TERA) belum dipasang.';
-      return res.status(503).json({ error: msg });
+      return res.status(503).json({ error: 'AI Assistant belum diaktifkan: kunci utama (LLM_API_KEY_VAPI / LLM_API_KEY_TERA) belum dipasang.' });
     }
 
     const contextText = `KONTEKS: ${JSON.stringify(context)}\n\nPERTANYAAN: ${question.trim()}`;
@@ -471,11 +478,13 @@ export default async function handler(req, res) {
     ];
     const sources = Array.isArray(context.sumber) ? context.sumber : [];
 
-    // Tanpa cadangan: primer DUA kali (38 dtk + 14 dtk) dalam satu request,
-    // supaya pengunjung tidak perlu klik retry manual. Dengan cadangan:
-    // failover yang dirancang tetap berlaku (primer 30 dtk -> cadangan 25 dtk).
-    const attempts = backup
-      ? [{ ...primary, timeoutMs: PRIMARY_TIMEOUT_WITH_BACKUP }, { ...backup, timeoutMs: BACKUP_TIMEOUT }]
+    // Satu jalur saja: coba DUA kali (38 dtk + 14 dtk) dalam satu request,
+    // supaya pengunjung tidak perlu klik retry manual. Rantai failover:
+    // 15 + 20 + 20 = 55 dtk maks + tulis log 1,5 dtk, di bawah batas
+    // klien 59 dtk dan maxDuration fungsi 60 dtk.
+    const timeouts = [PRIMARY_TIMEOUT_WITH_BACKUP, BACKUP_TIMEOUT, LAST_TIMEOUT];
+    const attempts = chain.length > 1
+      ? chain.map((slot, i) => ({ ...slot, timeoutMs: timeouts[i] || LAST_TIMEOUT }))
       : [{ ...primary, timeoutMs: PRIMARY_ALONE_FIRST_MS }, { ...primary, timeoutMs: PRIMARY_ALONE_RETRY_MS }];
 
     let lastError = null;
