@@ -62,8 +62,24 @@ async function fetchWithTimeout(url: string, ms = 25000): Promise<Response> {
   }
 }
 
+// Cache + dedupe listTabs (PR #31): preload Bot-BISA memicu banyak loader
+// bersamaan yang meminta daftar tab sheet yang sama (mis. pentanahan:
+// loader penuh + builder ringan; nko: loader + builder ULTG). Tanpa
+// dedupe, htmlview yang sama di-fetch berkali-kali dalam badai preload.
+// TTL pendek (60 dtk) — daftar tab praktis tidak berubah dalam semenit;
+// refresh manual sesudah itu tetap mengambil yang terbaru.
+const listTabsCache = new Map<string, { at: number; promise: Promise<{ name: string; gid: string }[]> }>();
+
 /** Discover the tabs (name + gid) of a public spreadsheet. Falls back to the known list. */
-export async function listTabs(id: string): Promise<{ name: string; gid: string }[]> {
+export function listTabs(id: string): Promise<{ name: string; gid: string }[]> {
+  const hit = listTabsCache.get(id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.promise;
+  const promise = listTabsUncached(id);
+  listTabsCache.set(id, { at: Date.now(), promise });
+  return promise;
+}
+
+async function listTabsUncached(id: string): Promise<{ name: string; gid: string }[]> {
   try {
     const res = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${id}/htmlview?_t=${Date.now()}`);
     if (!res.ok) throw new Error(String(res.status));

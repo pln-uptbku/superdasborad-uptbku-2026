@@ -2,7 +2,19 @@
 // Konteks dibangun oleh halaman dari data yang SUDAH dimuat & dirender
 // (angka konteks = angka yang tampil di halaman, termasuk filter aktif),
 // lalu didaftarkan ke registry ini. Widget membaca registry saat kirim.
+//
+// PR #31 (opsi A+B): ringkasan lintas halaman tidak lagi terbatas halaman
+// yang sudah dikunjungi. Tiga lapisan, presedensi menurun:
+//   1. lastKnown    — halaman yang sudah dikunjungi sesi ini (filter aktif)
+//   2. preloadKnown — dibangun dari semua sumber data saat panel dibuka
+//                     (assistant-global.ts, filter default tiap halaman)
+//   3. snapshotKnown— ringkasan headline tersimpan di perangkat (7 hari),
+//                     supaya lintas halaman langsung bisa sesudah reload
+// Lapisan 1 menang karena mencerminkan filter yang sedang dilihat pengguna;
+// lapisan 2 menimpa snapshot dengan data live begitu preload selesai.
 import { loadVisitorName } from './assistant-memory';
+import { loadSnapshot, saveSnapshotEntries } from './assistant-global';
+import type { SnapshotEntry } from './assistant-global';
 
 export interface AssistantContext {
   page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri';
@@ -22,6 +34,15 @@ const registry = new Map<string, AssistantContext>();
  *  non-null masuk; hidup selama sesi (refresh = hilang). Tiap entri
  *  membawa `diakses` supaya model bisa menyebut tanggal snapshot-nya. */
 const lastKnown = new Map<string, AssistantContext>();
+/** Konteks preload (PR #31 A) — dibangun assistant-global.ts dari semua
+ *  sumber data saat panel bot dibuka, filter default tiap halaman. Mengisi
+ *  halaman yang belum dikunjungi; kalah dari lastKnown (filter aktif). */
+const preloadKnown = new Map<string, AssistantContext>();
+/** Konteks snapshot perangkat (PR #31 B) — headline tersimpan localStorage
+ *  (maks. 7 hari), di-hydrate sekali saat app/widget pertama jalan. Lapisan
+ *  terakhir: ditimpa preload live begitu sumber selesai dimuat. */
+const snapshotKnown = new Map<string, AssistantContext>();
+let snapshotHydrated = false;
 const listeners = new Set<(page: string) => void>();
 
 /** Penanda jawaban umum — HARUS sama persis dengan GENERAL_MARKER di
@@ -42,15 +63,18 @@ export function stripGeneralMarker(text: string): string {
 }
 
 /**
- * Ringkasan global lintas halaman (Fase 1, PR #25) — angka utama halaman
- * lain yang SUDAH dikunjungi di sesi ini, dikirim bersama konteks halaman
- * aktif supaya bot bisa menjawab pertanyaan lintas halaman (mis. NKO saat
- * berada di /pentanahan). Dibaca dari snapshot `lastKnown` (bukan registry
- * — registry hanya berisi halaman aktif karena halaman menghapus entri saat
- * unmount); halaman yang belum dikunjungi tidak ada di ringkasan — itu
- * keterbatasan yang jujur, bukan data yang dikarang. Hanya kunci headline
- * per halaman yang dikirim (bukan ringkasan utuh) supaya total konteks
- * tetap ≤16 KB. Tiap entri membawa `diakses` (tanggal snapshot).
+ * Ringkasan global lintas halaman — angka utama halaman lain, dikirim
+ * bersama konteks halaman aktif supaya bot bisa menjawab pertanyaan lintas
+ * halaman (mis. Pentanahan saat berada di Beranda). Fase 1 (PR #25) hanya
+ * membaca `lastKnown` (halaman yang sudah dikunjungi sesi ini); PR #31
+ * menambah lapisan preload (semua sumber dimuat saat panel dibuka) dan
+ * snapshot perangkat (7 hari) dengan presedensi visited > preload >
+ * snapshot — satu entri per halaman. Hanya kunci headline per halaman yang
+ * dikirim (bukan ringkasan utuh) supaya total konteks tetap ≤16 KB. Tiap
+ * entri membawa `diakses` (tanggal snapshot) supaya model bisa menyebut
+ * tanggal datanya. Urutan entri = prioritas: halaman data operasional dulu,
+ * galeri paling akhir — logika trim di askAssistant membuang dari ekor,
+ * jadi galeri yang terpotong duluan bila konteks melewati budget.
  */
 export interface GlobalSummaryEntry {
   halaman: string;
@@ -73,22 +97,87 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };
 
-export function buildGlobalSummary(currentPage: string): GlobalSummaryEntry[] {
-  const out: GlobalSummaryEntry[] = [];
-  for (const [page, ctx] of lastKnown) {
-    if (page === currentPage || !ctx || typeof ctx.ringkasan !== 'object') continue;
-    const keys = GLOBAL_KEYS[page as AssistantContext['page']] ?? [];
-    const ringkasan: Record<string, unknown> = {};
-    for (const k of keys) {
-      const v = (ctx.ringkasan as Record<string, unknown>)[k];
-      if (v === null || v === undefined) continue;
-      // Daftar dipotong ke 3 teratas (tren NKO: 3 bulan terakhir) — angka
-      // utama saja, bukan tabel utuh.
-      if (Array.isArray(v)) ringkasan[k] = k === 'trenNko110' ? v.slice(-3) : v.slice(0, 3);
-      else ringkasan[k] = v;
+/** Urutan prioritas entri global (galeri terakhir = terpotong duluan). */
+const GLOBAL_ORDER: AssistantContext['page'][] = [
+  'pentanahan', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
+  'ultg', 'kinerja', 'dashboard', 'beranda', 'galeri',
+];
+
+/** Ekstrak ringkasan headline satu konteks (kunci GLOBAL_KEYS saja). */
+function extractHeadline(page: string, ctx: AssistantContext): GlobalSummaryEntry | null {
+  if (!ctx || typeof ctx.ringkasan !== 'object') return null;
+  const keys = GLOBAL_KEYS[page as AssistantContext['page']] ?? [];
+  const ringkasan: Record<string, unknown> = {};
+  for (const k of keys) {
+    const v = (ctx.ringkasan as Record<string, unknown>)[k];
+    if (v === null || v === undefined) continue;
+    // Daftar dipotong ke 3 teratas (tren NKO: 3 bulan terakhir) — angka
+    // utama saja, bukan tabel utuh.
+    if (Array.isArray(v)) ringkasan[k] = k === 'trenNko110' ? v.slice(-3) : v.slice(0, 3);
+    else ringkasan[k] = v;
+  }
+  if (Object.keys(ringkasan).length === 0) return null;
+  return { halaman: page, ...(ctx.tahun ? { tahun: ctx.tahun } : {}), ringkasan, sumber: ctx.sumber ?? [], diakses: ctx.diakses };
+}
+
+/** Hydrate lapisan snapshot dari localStorage (sekali per sesi). Dipanggil
+ *  widget saat mount; buildGlobalSummary/askAssistant juga memanggilnya
+ *  sebagai pengaman supaya snapshot selalu siap sebelum kirim pertama. */
+export function hydrateGlobalSnapshot(): void {
+  if (snapshotHydrated) return;
+  snapshotHydrated = true;
+  const snap = loadSnapshot();
+  for (const [page, e] of Object.entries(snap)) {
+    snapshotKnown.set(page, {
+      page: page as AssistantContext['page'],
+      ...(e.tahun ? { tahun: e.tahun } : {}),
+      ringkasan: e.ringkasan,
+      sumber: e.sumber ?? [],
+      diakses: e.diakses,
+    });
+  }
+}
+
+let lastPersistedJson = '';
+/** Simpan headline lapisan live (visited + preload) ke snapshot perangkat.
+ *  Lapisan snapshot sendiri TIDAK ditulis ulang — umurnya tidak boleh
+ *  diperbarui oleh penulisan baru. Tanpa nilai filter/nama/PII. */
+function persistSnapshot(): void {
+  const entries: Record<string, SnapshotEntry> = {};
+  const now = Date.now();
+  for (const layer of [preloadKnown, lastKnown]) {
+    for (const [page, ctx] of layer) {
+      const h = extractHeadline(page, ctx);
+      if (!h) continue;
+      entries[page] = {
+        ringkasan: h.ringkasan,
+        sumber: h.sumber,
+        diakses: h.diakses,
+        ...(h.tahun ? { tahun: h.tahun } : {}),
+        savedAt: now,
+      };
     }
-    if (Object.keys(ringkasan).length === 0) continue;
-    out.push({ halaman: page, ...(ctx.tahun ? { tahun: ctx.tahun } : {}), ringkasan, sumber: ctx.sumber ?? [], diakses: ctx.diakses });
+  }
+  if (Object.keys(entries).length === 0) return;
+  // Hindari tulis localStorage berulang saat filter halaman berubah tapi
+  // headline-nya sama (savedAt dikecualikan dari perbandingan).
+  const comparable = JSON.stringify(Object.fromEntries(
+    Object.entries(entries).map(([p, e]) => [p, { ...e, savedAt: 0 }]),
+  ));
+  if (comparable === lastPersistedJson) return;
+  lastPersistedJson = comparable;
+  saveSnapshotEntries(entries, now);
+}
+
+export function buildGlobalSummary(currentPage: string): GlobalSummaryEntry[] {
+  hydrateGlobalSnapshot();
+  const out: GlobalSummaryEntry[] = [];
+  for (const page of GLOBAL_ORDER) {
+    if (page === currentPage) continue;
+    const ctx = lastKnown.get(page) ?? preloadKnown.get(page) ?? snapshotKnown.get(page);
+    if (!ctx) continue;
+    const entry = extractHeadline(page, ctx);
+    if (entry) out.push(entry);
   }
   return out;
 }
@@ -97,8 +186,37 @@ export function setAssistantContext(page: string, ctx: AssistantContext | null) 
   if (ctx) {
     registry.set(page, ctx);
     lastKnown.set(page, ctx);
+    persistSnapshot();
   } else registry.delete(page);
   listeners.forEach((fn) => fn(page));
+}
+
+/** Daftarkan konteks preload satu halaman (PR #31 A, dari assistant-global). */
+export function setPreloadContext(page: string, ctx: AssistantContext) {
+  preloadKnown.set(page, ctx);
+  persistSnapshot();
+  listeners.forEach((fn) => fn(page));
+}
+
+/** Konteks preload/snapshot halaman ini (cadangan bila halaman aktif belum
+ *  mendaftarkan konteksnya sendiri — mis. deep link, data masih loading). */
+export function getPreloadContext(page: string): AssistantContext | null {
+  hydrateGlobalSnapshot();
+  return preloadKnown.get(page) ?? snapshotKnown.get(page) ?? null;
+}
+
+/** true bila bot punya data apa pun untuk menjawab: konteks halaman aktif,
+ *  preload/snapshot halaman ini, atau ringkasan global halaman lain. */
+export function hasAssistantData(page: string): boolean {
+  return !!getAssistantContext(page) || !!getPreloadContext(page) || buildGlobalSummary(page).length > 0;
+}
+
+/** true bila data satu halaman tertentu sudah tersedia (visited, preload,
+ *  atau snapshot) — dipakai send() untuk menunggu hanya topik yang
+ *  ditanyakan, bukan seluruh preload. */
+export function hasPageData(page: string): boolean {
+  hydrateGlobalSnapshot();
+  return lastKnown.has(page) || preloadKnown.has(page) || snapshotKnown.has(page);
 }
 
 /** Berlangganan perubahan registry (widget me-render ulang saat konteks halaman berganti). */
@@ -434,18 +552,31 @@ export async function askImage(prompt: string): Promise<ImageResult> {
 export async function askAssistant(question: string, history: ChatMsg[]): Promise<AskResult> {
   const pathname = window.location.pathname;
   const page = routeToPage(pathname);
-  const pageCtx = page ? getAssistantContext(page) : null;
-  // Konteks = halaman aktif (detail) + ringkasan global halaman lain.
+  // Konteks halaman aktif dari registry halaman; bila halaman belum
+  // mendaftarkannya (deep link, data masih loading), pakai konteks
+  // preload/snapshot halaman ini supaya pertanyaan tetap bisa dijawab
+  // (server menolak konteks kosong tanpa memanggil LLM).
+  const pageCtx = getAssistantContext(page) ?? getPreloadContext(page);
+  // Konteks = halaman aktif (detail) + ringkasan global halaman lain
+  // (visited > preload > snapshot, urutan prioritas GLOBAL_ORDER).
   // Bila total melewati batas server (16 KB), buang entri global dari
-  // halaman terakhir dulu — konteks halaman aktif tidak pernah dipotong.
-  // Batas klien 15 KB memberi margin untuk perbedaan hitung byte/karakter.
+  // halaman terakhir dulu (galeri) — konteks halaman aktif tidak pernah
+  // dipotong. Batas klien 15 KB memberi margin untuk perbedaan hitung
+  // byte/karakter.
   // Nama pengunjung (bila tersimpan di perangkat) ikut sebagai field
   // "namaPengunjung" supaya model bisa menyapa dengan nama (lihat ATURAN 0
   // system prompt) — nama TIDAK dipakai untuk hal lain.
   const visitorName = loadVisitorName();
+  const global = buildGlobalSummary(page);
+  // Bila konteks halaman aktif belum ada sama sekali tapi ringkasan global
+  // halaman lain sudah siap (preload/snapshot), kirim konteks minimal
+  // halaman ini + global — server menolak konteks null tanpa memanggil
+  // LLM, padahal jawabannya ada di global.
   const context: (AssistantContext & { global?: GlobalSummaryEntry[]; namaPengunjung?: string }) | null = pageCtx
-    ? { ...pageCtx, global: buildGlobalSummary(page), ...(visitorName ? { namaPengunjung: visitorName } : {}) }
-    : null;
+    ? { ...pageCtx, global, ...(visitorName ? { namaPengunjung: visitorName } : {}) }
+    : global.length > 0
+      ? { page, ringkasan: {}, sumber: [], diakses: todayId(), global, ...(visitorName ? { namaPengunjung: visitorName } : {}) }
+      : null;
   if (context) {
     while (JSON.stringify(context).length > 15 * 1024 && (context.global?.length ?? 0) > 0) {
       context.global!.pop();
