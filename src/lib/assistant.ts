@@ -17,7 +17,7 @@ import { loadSnapshot, saveSnapshotEntries } from './assistant-global';
 import type { SnapshotEntry } from './assistant-global';
 
 export interface AssistantContext {
-  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri' | 'hi-transmisi';
+  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri' | 'hi-transmisi' | 'cui';
   tahun?: number;
   filter?: Record<string, string>;
   ringkasan: Record<string, unknown>;
@@ -93,14 +93,19 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   kerawanan: ['totalTower', 'towerRawan', 'gangguanPetir', 'kritisMayor', 'perPhtTeratas'],
   gangguan: ['total', 'openUpt', 'overdue', 'perPenyebab'],
   pentanahan: ['totalDiukur', 'baik', 'buruk', 'persenRealisasi', 'belumDiukur', 'target', 'terburuk'],
-  'hi-transmisi': ['headline', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
+  // 'catatan' wajib ikut: di situlah instruksi "kutip headline apa
+  // adanya" berada. Tanpa kunci ini extractHeadline membuangnya dan
+  // model menjawab sepotong (temuan preview PR #36: CUI hanya
+  // menyebut realisasi/target, tanpa rincian bay/status/anomali).
+  'hi-transmisi': ['headline', 'catatan', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
+  cui: ['headline', 'catatan', 'tahun', 'bayTerinspeksi', 'tower', 'span', 'bayUnik', 'aman', 'waspada', 'kritis', 'belumDinilai', 'totalAnomali', 'target', 'realisasiTarget', 'persenRealisasiTarget', 'perPhtTeratas'],
   ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };
 
 /** Urutan prioritas entri global (galeri terakhir = terpotong duluan). */
 const GLOBAL_ORDER: AssistantContext['page'][] = [
-  'pentanahan', 'hi-transmisi', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
+  'pentanahan', 'hi-transmisi', 'cui', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
   'ultg', 'kinerja', 'dashboard', 'beranda', 'galeri',
 ];
 
@@ -238,6 +243,7 @@ export function todayId(): string {
 export function routeToPage(pathname: string): AssistantContext['page'] {
   if (pathname.startsWith('/pentanahan')) return 'pentanahan';
   if (pathname.startsWith('/hi-transmisi')) return 'hi-transmisi';
+  if (pathname.startsWith('/cui')) return 'cui';
   if (pathname.startsWith('/kinerja')) return 'kinerja';
   if (pathname.startsWith('/tegakan')) return 'tegakan';
   if (pathname.startsWith('/penebangan')) return 'penebangan';
@@ -299,6 +305,11 @@ export const SUGGESTED_QUESTIONS: Record<AssistantContext['page'], string[]> = {
     'HI Transmisi berapa persen?',
     'Penghantar mana yang HI-nya paling rendah?',
     'Berapa tower berstatus KRITIS?',
+  ],
+  cui: [
+    'Berapa bay CUI yang KRITIS tahun ini?',
+    'Berapa total anomali CUI tahun ini?',
+    'Berapa % realisasi CUI vs target?',
   ],
   galeri: [
     'Ada berapa foto bulan ini?',
@@ -710,6 +721,7 @@ export const PAGE_CAPABILITIES: PageCapability[] = [
   { page: 'gangguan', label: 'Gangguan', route: '/gangguan', bisa: 'Rekap gangguan per bulan/penghantar/penyebab, OPEN/overdue', contoh: ['Berapa gangguan OPEN saat ini?', 'Penyebab gangguan terbanyak apa?'], status: 'Live' },
   { page: 'pentanahan', label: 'Pentanahan (NS)', route: '/pentanahan', bisa: 'BAIK/BURUK (SKDIR) per tahun/ULTG/penghantar, % realisasi, belum diukur', contoh: ['Berapa tower pentanahan yang BURUK tahun ini?', 'Berapa % realisasi pentanahan tahun ini?'], status: 'Live' },
   { page: 'hi-transmisi', label: 'HI Transmisi (NS)', route: '/hi-transmisi', bisa: 'HI Tower/Span per snapshot, KRITIS/WASPADA/AMAN per penghantar, tren HI', contoh: ['HI Transmisi berapa persen?', 'Penghantar mana yang HI-nya paling rendah?'], status: 'Live' },
+  { page: 'cui', label: 'CUI (NS)', route: '/cui', bisa: 'Climb Up Inspection per tahun: bay AMAN/WASPADA/KRITIS, anomali, realisasi vs target per penghantar', contoh: ['Berapa bay CUI yang KRITIS tahun ini?', 'Berapa % realisasi CUI vs target?'], status: 'Live' },
   { page: 'ultg', label: 'ULTG', route: '/ultg', bisa: 'Rekap gangguan per ULTG, event terbaru', contoh: ['Berapa total gangguan bulan ini?', 'Penghantar mana yang paling sering gangguan bulan ini?'], status: 'Live' },
   { page: 'galeri', label: 'Galeri', route: '/galeri', bisa: 'Hanya foto (judul + bidang)', contoh: ['Ada berapa foto bulan ini?', 'Bidang apa yang paling banyak fotonya?'], status: 'Terbatas' },
 ];
@@ -783,6 +795,12 @@ export function dynamicSuggestions(ctx: AssistantContext | null, page: Assistant
         if (num(r.hiTower) != null) push('HI Transmisi berapa persen?');
         if (arr(r.phtTerendah).length > 0) push('Penghantar mana yang HI-nya paling rendah?');
         if (has(r.kritis)) push('Berapa tower berstatus KRITIS?');
+        break;
+      }
+      case 'cui': {
+        if (has(r.kritis)) push('Berapa bay CUI yang KRITIS tahun ini?');
+        if (has(r.totalAnomali)) push('Berapa total anomali CUI tahun ini?');
+        if (num(r.persenRealisasiTarget) != null) push('Berapa % realisasi CUI vs target?');
         break;
       }
       case 'ultg': {

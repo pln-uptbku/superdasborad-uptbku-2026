@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
+import { cuiTabs, FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
 import {
-  GangguanRow, HiTransmisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
-  buildPentanahan2024, buildPentanahanYear, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
+  CuiData, GangguanRow, HiTransmisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
+  buildPentanahan2024, buildPentanahanYear, parseCuiRekap, parseCuiTarikan, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
 } from './parsers';
 
 export interface NkoData { months: NkoMonth[] }
@@ -23,7 +23,7 @@ export interface PentanahanData {
   data2024: PentanahanData2024 | null;
 }
 
-type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData; hiTransmisi: HiTransmisiData };
+type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData; hiTransmisi: HiTransmisiData; cui: CuiData };
 export type SourceKey = keyof Sources;
 export interface SourceState<T> { status: 'idle' | 'loading' | 'ok' | 'error'; data?: T; error?: string; updatedAt?: Date }
 
@@ -148,10 +148,28 @@ const loaders: { [K in SourceKey]: () => Promise<Sources[K]> } = {
     const gid = FALLBACK_TABS[SHEETS.hiTransmisi][0].gid;
     return parseHiTransmisi(await fetchGridRange(SHEETS.hiTransmisi, gid, 'A1:DS63'));
   },
+  async cui() {
+    // Gid tab dikenal dipin dari FALLBACK_TABS (cuiTabs): discovery
+    // htmlview di browser login bisa menyimpang dari sesi publik
+    // (temuan verifikasi preview PR #36). Discovery hanya menambah
+    // tahun baru TARIKAN CUI NS YYYY (tanpa DRONE); REKAP CUI =
+    // target/realisasi, selalu gid fallback terverifikasi.
+    const { tarikan, rekap } = cuiTabs(await listTabs(SHEETS.cui));
+    if (!tarikan.length) throw new Error('Tab "TARIKAN CUI NS YYYY" tidak ditemukan');
+    const [yearRows, rekapParsed] = await Promise.all([
+      Promise.all(tarikan.map(async (t) => ({ year: t.year, rows: parseCuiTarikan(t.year, await fetchGrid(SHEETS.cui, t.gid)) }))),
+      fetchGrid(SHEETS.cui, rekap.gid).then(parseCuiRekap),
+    ]);
+    const rowsByYear: Record<number, CuiData['rowsByYear'][number]> = {};
+    for (const { year, rows } of yearRows) rowsByYear[year] = rows;
+    const years = yearRows.map((y) => y.year);
+    if (!years.some((y) => rowsByYear[y].length)) throw new Error('Data CUI tidak dapat dibaca');
+    return { years, rowsByYear, targets: rekapParsed.rows, targetTotal: rekapParsed.total };
+  },
 };
 
 type State = { [K in SourceKey]: SourceState<Sources[K]> };
-const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' }, hiTransmisi: { status: 'idle' } };
+const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' }, hiTransmisi: { status: 'idle' }, cui: { status: 'idle' } };
 
 interface Ctx { state: State; ensure: (k: SourceKey) => void; refresh: (keys?: SourceKey[]) => void }
 const DataCtx = createContext<Ctx | null>(null);

@@ -975,3 +975,190 @@ export function hiHeadline(data: HiTransmisiData): string {
   const pct = (v: number | null | undefined) => (v == null ? '—' : `${fmtNum(v, 2)}%`);
   return `HI Transmisi snapshot ${data.tanggal}: HI Tower ${pct(t.hi)} (KRITIS ${fmtNum(t.kritis)}, WASPADA ${fmtNum(t.waspada)}, AMAN ${fmtNum(t.aman)}, belum berstatus ${fmtNum(t.belumBerstatus)} dari ${fmtNum(t.jml)} tower), HI Span ${pct(sp?.hi)} (KRITIS ${fmtNum(sp?.kritis)}, WASPADA ${fmtNum(sp?.waspada)}, AMAN ${fmtNum(sp?.aman)} dari ${fmtNum(sp?.jml)} span).`;
 }
+
+/* ============================================================
+ * CUI (NS) — sheet "REKAP REALISASI CUI UPT BENGKULU".
+ * CUI = Climb Up Inspection, periode 5 tahunan. Tab TARIKAN CUI NS
+ * YYYY (satu baris = satu bay terinspeksi; bay yang sama bisa
+ * terinspeksi lebih dari sekali setahun — dihitung per baris,
+ * default rencana §5.7) + tab REKAP CUI (target vs realisasi per
+ * PHT, dua blok berdampingan 2025 | 2026). Status apa adanya dari
+ * sheet: STATUS AMAN/WASPADA/KRITIS berpasangan NILAI 9/6/1;
+ * tab 2025 tanpa kolom STATUS -> status diturunkan dari NILAI
+ * dengan pemetaan yang sama; "-" = Belum dinilai (ditampilkan
+ * eksplisit, tidak digabung AMAN). Target kartu dari REKAP CUI,
+ * CHECKLIST tidak ditampilkan v1 (default rencana §5.5).
+ * Blok pivot tempelan di kanan tab TARIKAN diabaikan: parser hanya
+ * mengambil kolom bernama (kemunculan pertama) dari header.
+ * ============================================================ */
+export type CuiStatus = 'AMAN' | 'WASPADA' | 'KRITIS' | 'BELUM DINILAI';
+export interface CuiRow {
+  tahun: number;
+  ultg: string; // PEKALONGAN | LAHAT | ''
+  gardu: string;
+  penghantar: string;
+  phtKey: string; // kunci kanonik untuk join ke REKAP CUI
+  bay: string;
+  jenis: 'TOWER' | 'SPAN' | '';
+  tanggal: Date | null;
+  anomali: number;
+  nilai: number | null;
+  status: CuiStatus;
+  petugas: string;
+}
+export interface CuiTargetRow {
+  penghantar: string;
+  phtKey: string;
+  target2025: number | null; realRek2025: number | null; real2025: number | null;
+  target2026: number | null; real2026: number | null;
+}
+export interface CuiData {
+  years: number[]; // menurun, terbaru dulu
+  rowsByYear: Record<number, CuiRow[]>;
+  targets: CuiTargetRow[]; // per PHT, tanpa baris TOTAL
+  targetTotal: CuiTargetRow | null; // baris TOTAL sheet
+}
+
+/** Kunci join penghantar antar-tab CUI: buang kata jenis aset
+ *  (TOWER/SPAN/SUTT/SUTET) yang hanya ada di REKAP/CHECKLIST, lalu
+ *  canonPht (buang TRS/tegangan, alias ejaan, urut ujung). */
+export function cuiPhtKey(name: string): string {
+  return canonPht(name.replace(/\b(TOWER|SPAN|SUTT|SUTET)\b/gi, ' '));
+}
+
+const cuiStatusOf = (statusRaw: string, nilai: number | null): CuiStatus => {
+  const s = statusRaw.trim().toUpperCase();
+  if (s === 'AMAN' || s === 'WASPADA' || s === 'KRITIS') return s;
+  if (nilai === 9) return 'AMAN';
+  if (nilai === 6) return 'WASPADA';
+  if (nilai === 1) return 'KRITIS';
+  return 'BELUM DINILAI';
+};
+
+export function parseCuiTarikan(tahun: number, grid: Grid): CuiRow[] {
+  const hIdx = grid.findIndex((r) => {
+    const cells = (r ?? []).map((c) => cell([c], 0).toUpperCase());
+    return cells.includes('PENGHANTAR') && cells.includes('BAY') && cells.includes('TOTAL ANOMALI');
+  });
+  if (hIdx < 0) return [];
+  const header = grid[hIdx] ?? [];
+  const col = (name: string) => header.findIndex((c) => cell([c], 0).toUpperCase() === name);
+  const C = {
+    no: col('NO'), ultg: col('ULTG'), gardu: col('GARDU INDUK'), pht: col('PENGHANTAR'),
+    bay: col('BAY'), petugas: col('PETUGAS'), tanggal: col('TANGGAL'),
+    anomali: col('TOTAL ANOMALI'), nilai: col('NILAI'), status: col('STATUS'),
+  };
+  const out: CuiRow[] = [];
+  for (let r = hIdx + 1; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    const bay = cell(row, C.bay);
+    const penghantar = cell(row, C.pht).replace(/\s+/g, ' ');
+    if (!bay || !penghantar) continue;
+    const ultgRaw = cell(row, C.ultg).toUpperCase();
+    const nilai = num(cell(row, C.nilai));
+    out.push({
+      tahun,
+      ultg: ultgRaw.includes('LAHAT') ? 'LAHAT' : ultgRaw.includes('PEKALONGAN') ? 'PEKALONGAN' : '',
+      gardu: cell(row, C.gardu),
+      penghantar,
+      phtKey: cuiPhtKey(penghantar),
+      bay,
+      jenis: /^TOWER\b/i.test(bay) ? 'TOWER' : /^SPAN\b/i.test(bay) ? 'SPAN' : '',
+      tanggal: parseDate(cell(row, C.tanggal), 'dmy'),
+      anomali: num0(cell(row, C.anomali)),
+      nilai,
+      status: cuiStatusOf(C.status >= 0 ? cell(row, C.status) : '', nilai),
+      petugas: cell(row, C.petugas),
+    });
+  }
+  return out;
+}
+
+export function parseCuiRekap(grid: Grid): { rows: CuiTargetRow[]; total: CuiTargetRow | null } {
+  const hIdx = grid.findIndex((r) => (r ?? []).some((c) => /^TARGET 2026$/i.test(cell([c], 0))));
+  if (hIdx < 0) return { rows: [], total: null };
+  const header = grid[hIdx] ?? [];
+  const find = (re: RegExp, from = 0) => {
+    for (let i = from; i < header.length; i++) if (re.test(cell(header, i))) return i;
+    return -1;
+  };
+  // Blok kiri 2025, blok kanan 2026 — masing-masing diawali PENGHANTAR.
+  const t25 = find(/^TARGET REKOMENDASI 2025$/i);
+  const rr25 = find(/^REALISASI REKOMENDASI 2025$/i);
+  const r25 = find(/^REALISASI 2025$/i);
+  const t26 = find(/^TARGET 2026$/i);
+  const r26 = find(/^REALISASI 2026$/i);
+  const phtCols = header.map((c, i) => (/^PENGHANTAR$/i.test(cell([c], 0)) ? i : -1)).filter((i) => i >= 0);
+  const pht25 = phtCols[0] ?? 0;
+  const pht26 = phtCols.find((i) => t26 >= 0 && i < t26 && i !== pht25) ?? pht25;
+  const rows: CuiTargetRow[] = [];
+  let total: CuiTargetRow | null = null;
+  for (let r = hIdx + 1; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    const name26 = cell(row, pht26);
+    const name25 = cell(row, pht25);
+    const name = name26 || name25;
+    if (!name) continue;
+    const entry: CuiTargetRow = {
+      penghantar: name,
+      phtKey: cuiPhtKey(name),
+      target2025: t25 >= 0 ? num(cell(row, t25)) : null,
+      realRek2025: rr25 >= 0 ? num(cell(row, rr25)) : null,
+      real2025: r25 >= 0 ? num(cell(row, r25)) : null,
+      target2026: t26 >= 0 ? num(cell(row, t26)) : null,
+      real2026: r26 >= 0 ? num(cell(row, r26)) : null,
+    };
+    if (/^TOTAL$/i.test(name)) { total = entry; continue; }
+    rows.push(entry);
+  }
+  return { rows, total };
+}
+
+export interface CuiSummary {
+  total: number; aman: number; waspada: number; kritis: number; belumDinilai: number;
+  tower: number; span: number; anomali: number; bayUnik: number;
+}
+export function summarizeCui(rows: CuiRow[]): CuiSummary {
+  const s: CuiSummary = { total: rows.length, aman: 0, waspada: 0, kritis: 0, belumDinilai: 0, tower: 0, span: 0, anomali: 0, bayUnik: 0 };
+  const bay = new Set<string>();
+  for (const r of rows) {
+    if (r.status === 'AMAN') s.aman++;
+    else if (r.status === 'WASPADA') s.waspada++;
+    else if (r.status === 'KRITIS') s.kritis++;
+    else s.belumDinilai++;
+    if (r.jenis === 'TOWER') s.tower++;
+    else if (r.jenis === 'SPAN') s.span++;
+    s.anomali += r.anomali;
+    bay.add(r.bay);
+  }
+  s.bayUnik = bay.size;
+  return s;
+}
+
+/** Tahun default CUI: tahun berjalan bila datanya ada, selain itu
+ *  tahun terbaru berdata (pola Pentanahan, default rencana §5.6). */
+export function cuiDefaultYear(data: CuiData): number {
+  const nowY = new Date().getFullYear();
+  return data.years.includes(nowY) ? nowY : (data.years[0] ?? nowY);
+}
+
+/** Target/realisasi REKAP CUI untuk satu tahun. 2026: TARGET 2026 vs
+ *  REALISASI 2026. 2025: TARGET REKOMENDASI vs REALISASI REKOMENDASI
+ *  (persentase sheet memakai pasangan itu). Tahun lain: null. */
+export function cuiTargetOf(t: CuiTargetRow, tahun: number): { target: number | null; realisasi: number | null } {
+  if (tahun === 2026) return { target: t.target2026, realisasi: t.real2026 };
+  if (tahun === 2025) return { target: t.target2025, realisasi: t.realRek2025 };
+  return { target: null, realisasi: null };
+}
+
+/** Headline CUI eksplisit berangka untuk konteks Bot-BISA (angka
+ *  live dari parser, bukan hardcode) — dipakai halaman CUI dan
+ *  builder global assistant-global.ts supaya bunyinya identik. */
+export function cuiHeadline(data: CuiData, tahun = cuiDefaultYear(data)): string {
+  const rows = data.rowsByYear[tahun] ?? [];
+  if (!rows.length) return '';
+  const s = summarizeCui(rows);
+  const tot = data.targetTotal ? cuiTargetOf(data.targetTotal, tahun) : { target: null, realisasi: null };
+  const pct = tot.target ? `, realisasi vs target ${fmtNum(tot.realisasi)} dari ${fmtNum(tot.target)} (${fmtNum((tot.realisasi ?? 0) / tot.target * 100, 2)}%)` : '';
+  return `CUI ${tahun}: ${fmtNum(s.total)} bay terinspeksi (Tower ${fmtNum(s.tower)}, Span ${fmtNum(s.span)}), AMAN ${fmtNum(s.aman)}, WASPADA ${fmtNum(s.waspada)}, KRITIS ${fmtNum(s.kritis)}, belum dinilai ${fmtNum(s.belumDinilai)}, total anomali ${fmtNum(s.anomali)}${pct}.`;
+}
