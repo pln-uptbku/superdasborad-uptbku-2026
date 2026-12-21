@@ -93,8 +93,12 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   kerawanan: ['totalTower', 'towerRawan', 'gangguanPetir', 'kritisMayor', 'perPhtTeratas'],
   gangguan: ['total', 'openUpt', 'overdue', 'perPenyebab'],
   pentanahan: ['totalDiukur', 'baik', 'buruk', 'persenRealisasi', 'belumDiukur', 'target', 'terburuk'],
-  'hi-transmisi': ['headline', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
-  cui: ['headline', 'tahun', 'bayTerinspeksi', 'tower', 'span', 'bayUnik', 'aman', 'waspada', 'kritis', 'belumDinilai', 'totalAnomali', 'target', 'realisasiTarget', 'persenRealisasiTarget', 'perPhtTeratas'],
+  // 'catatan' wajib ikut: di situlah instruksi "kutip headline apa
+  // adanya" berada. Tanpa kunci ini extractHeadline membuangnya dan
+  // model menjawab sepotong (temuan preview PR #36: CUI hanya
+  // menyebut realisasi/target, tanpa rincian bay/status/anomali).
+  'hi-transmisi': ['headline', 'catatan', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
+  cui: ['headline', 'catatan', 'tahun', 'bayTerinspeksi', 'tower', 'span', 'bayUnik', 'aman', 'waspada', 'kritis', 'belumDinilai', 'totalAnomali', 'target', 'realisasiTarget', 'persenRealisasiTarget', 'perPhtTeratas'],
   ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };

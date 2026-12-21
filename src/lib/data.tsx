@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
+import { cuiTabs, FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
 import {
   CuiData, GangguanRow, HiTransmisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
   buildPentanahan2024, buildPentanahanYear, parseCuiRekap, parseCuiTarikan, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
@@ -149,18 +149,16 @@ const loaders: { [K in SourceKey]: () => Promise<Sources[K]> } = {
     return parseHiTransmisi(await fetchGridRange(SHEETS.hiTransmisi, gid, 'A1:DS63'));
   },
   async cui() {
-    // Tab TARIKAN CUI NS YYYY ditemukan dari nama tab (tanpa DRONE),
-    // jadi tahun baru otomatis muncul; REKAP CUI = target/realisasi.
-    const tabs = await listTabs(SHEETS.cui);
-    const tarikan = tabs
-      .map((t) => { const m = t.name.trim().match(/^TARIKAN CUI NS (\d{4})$/i); return m ? { ...t, year: +m[1] } : null; })
-      .filter((t): t is { name: string; gid: string; year: number } => !!t)
-      .sort((a, b) => b.year - a.year);
+    // Gid tab dikenal dipin dari FALLBACK_TABS (cuiTabs): discovery
+    // htmlview di browser login bisa menyimpang dari sesi publik
+    // (temuan verifikasi preview PR #36). Discovery hanya menambah
+    // tahun baru TARIKAN CUI NS YYYY (tanpa DRONE); REKAP CUI =
+    // target/realisasi, selalu gid fallback terverifikasi.
+    const { tarikan, rekap } = cuiTabs(await listTabs(SHEETS.cui));
     if (!tarikan.length) throw new Error('Tab "TARIKAN CUI NS YYYY" tidak ditemukan');
-    const rekap = tabs.find((t) => t.name.trim().toUpperCase() === 'REKAP CUI');
     const [yearRows, rekapParsed] = await Promise.all([
       Promise.all(tarikan.map(async (t) => ({ year: t.year, rows: parseCuiTarikan(t.year, await fetchGrid(SHEETS.cui, t.gid)) }))),
-      rekap ? fetchGrid(SHEETS.cui, rekap.gid).then(parseCuiRekap) : Promise.resolve({ rows: [], total: null }),
+      fetchGrid(SHEETS.cui, rekap.gid).then(parseCuiRekap),
     ]);
     const rowsByYear: Record<number, CuiData['rowsByYear'][number]> = {};
     for (const { year, rows } of yearRows) rowsByYear[year] = rows;

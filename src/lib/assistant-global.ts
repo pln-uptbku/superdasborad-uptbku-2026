@@ -507,7 +507,7 @@ function buildCui(src: PreloadSources): AssistantContext | null {
       realisasiTarget: tot.realisasi,
       persenRealisasiTarget: tot.target ? Math.round((tot.realisasi ?? 0) / tot.target * 10000) / 100 : null,
       perPhtTeratas: [...perPht.values()].sort((a, b) => b.bay - a.bay).slice(0, 5),
-      catatan: 'Kutip headline apa adanya termasuk rincian AMAN/WASPADA/KRITIS/belum dinilai dan total anomali. CUI = Climb Up Inspection 5 tahunan; bay terinspeksi dihitung per baris inspeksi (bay sama bisa lebih dari sekali). Target dari tab REKAP CUI.',
+      catatan: 'WAJIB kutip headline CUI lengkap apa adanya sebagai kalimat pertama jawaban (bay terinspeksi, AMAN/WASPADA/KRITIS/belum dinilai, total anomali, realisasi vs target) — jangan hanya menyebut target/realisasi. CUI = Climb Up Inspection 5 tahunan; bay terinspeksi dihitung per baris inspeksi (bay sama bisa lebih dari sekali). Target dari tab REKAP CUI.',
     },
     sumber: [`TARIKAN CUI NS ${tahun}`, 'REKAP CUI'],
     diakses: todayId(),

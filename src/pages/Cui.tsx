@@ -147,7 +147,7 @@ function Body({ data }: { data: CuiData }) {
       realisasiTarget: targetAgg.realisasi,
       persenRealisasiTarget: targetAgg.pct != null ? Math.round(targetAgg.pct * 100) / 100 : null,
       perPhtTeratas: perPht.slice(0, 5).map((a) => ({ penghantar: a.penghantar, bay: a.total, kritis: a.kritis, anomali: a.anomali })),
-      catatan: 'Kutip headline apa adanya termasuk rincian AMAN/WASPADA/KRITIS/belum dinilai dan total anomali. CUI = Climb Up Inspection 5 tahunan; bay terinspeksi dihitung per baris inspeksi (bay sama bisa lebih dari sekali). Target dari tab REKAP CUI. Angka kartu mengikuti filter aktif; headline adalah total tahun terpilih.',
+      catatan: 'WAJIB kutip headline CUI lengkap apa adanya sebagai kalimat pertama jawaban (bay terinspeksi, AMAN/WASPADA/KRITIS/belum dinilai, total anomali, realisasi vs target) — jangan hanya menyebut target/realisasi. CUI = Climb Up Inspection 5 tahunan; bay terinspeksi dihitung per baris inspeksi (bay sama bisa lebih dari sekali). Target dari tab REKAP CUI. Angka kartu mengikuti filter aktif; headline adalah total tahun terpilih.',
     },
     sumber: [`TARIKAN CUI NS ${tahun}`, 'REKAP CUI'],
     diakses: todayId(),

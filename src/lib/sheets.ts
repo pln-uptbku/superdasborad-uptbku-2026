@@ -143,6 +143,36 @@ export function pentanahanTabs(tabs: { name: string; gid: string }[]): Pentanaha
   return { asesmen, realisasi, jadwal, checklist2024, realisasi2024 };
 }
 
+/** Peta tab CUI: gid tab yang sudah terverifikasi (FALLBACK_TABS)
+ *  SELALU menang atas hasil discovery htmlview. Discovery di browser
+ *  yang login Google bisa berbeda dari sesi publik (tab hidden ikut
+ *  terbaca, urutan/duplikat nama berubah) — verifikasi preview PR #36
+ *  menunjukkan angka 2025 menyimpang dari sheet padahal kode preview
+ *  identik dengan lokal, jadi tab dikenal tidak boleh bergantung pada
+ *  discovery. Discovery hanya MENAMBAH tahun baru (TARIKAN CUI NS
+ *  YYYY yang belum ada di fallback, tanpa DRONE) supaya tahun depan
+ *  tetap otomatis muncul; REKAP CUI selalu gid fallback. */
+export function cuiTabs(tabs: { name: string; gid: string }[]): {
+  tarikan: { year: number; name: string; gid: string }[];
+  rekap: { name: string; gid: string };
+} {
+  const byYear = new Map<number, { year: number; name: string; gid: string }>();
+  let rekap: { name: string; gid: string } | null = null;
+  for (const t of FALLBACK_TABS[SHEETS.cui]) {
+    const m = t.name.trim().match(/^TARIKAN CUI NS (\d{4})$/i);
+    if (m) byYear.set(+m[1], { year: +m[1], name: t.name, gid: t.gid });
+    else if (t.name.trim().toUpperCase() === 'REKAP CUI') rekap = { name: t.name, gid: t.gid };
+  }
+  for (const t of tabs) {
+    const m = t.name.trim().match(/^TARIKAN CUI NS (\d{4})$/i);
+    if (m && !byYear.has(+m[1])) byYear.set(+m[1], { year: +m[1], name: t.name, gid: t.gid });
+  }
+  return {
+    tarikan: [...byYear.values()].sort((a, b) => b.year - a.year),
+    rekap: rekap ?? { name: 'REKAP CUI', gid: '264696761' },
+  };
+}
+
 /** Fetch one tab as a CSV grid (no cache). */
 export async function fetchGrid(id: string, gid: string): Promise<Grid> {
   const url = `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}&_t=${Date.now()}`;
