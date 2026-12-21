@@ -157,7 +157,7 @@ export default function AiAssistant() {
         nko: ds.nko.data, tegakan: ds.tegakan.data,
         penebangan: ds.penebangan.data, kerawanan: ds.kerawanan.data,
         kerawananMap: ds.kerawananMap.data,
-        gangguan: ds.gangguan.data, pentanahan: ds.pentanahan.data,
+        gangguan: ds.gangguan.data, pentanahan: ds.pentanahan.data, hiTransmisi: ds.hiTransmisi.data,
         galeri: ds.galeri.data,
       };
       const built = buildSyncPreloadContexts(src);
@@ -313,7 +313,8 @@ export default function AiAssistant() {
     // Topik halaman yang ditanyakan (bila terdeteksi): tunggu hanya
     // sampai data halaman itu siap — bukan seluruh preload — dan tidak
     // menunggu sama sekali bila snapshot/preload topik itu sudah ada.
-    const topicPage = /pentanahan|grounding/i.test(q) ? 'pentanahan'
+    const topicPage = /\bhi\b|health index|hi transmisi/i.test(q) ? 'hi-transmisi'
+      : /pentanahan|grounding/i.test(q) ? 'pentanahan'
       : /penebangan|tebang|pangkas/i.test(q) ? 'penebangan'
       : /kerawanan|rawan/i.test(q) ? 'kerawanan'
       : /tegakan/i.test(q) ? 'tegakan'

@@ -17,7 +17,7 @@ import { loadSnapshot, saveSnapshotEntries } from './assistant-global';
 import type { SnapshotEntry } from './assistant-global';
 
 export interface AssistantContext {
-  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri';
+  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri' | 'hi-transmisi';
   tahun?: number;
   filter?: Record<string, string>;
   ringkasan: Record<string, unknown>;
@@ -93,13 +93,14 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   kerawanan: ['totalTower', 'towerRawan', 'gangguanPetir', 'kritisMayor', 'perPhtTeratas'],
   gangguan: ['total', 'openUpt', 'overdue', 'perPenyebab'],
   pentanahan: ['totalDiukur', 'baik', 'buruk', 'persenRealisasi', 'belumDiukur', 'target', 'terburuk'],
+  'hi-transmisi': ['tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
   ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };
 
 /** Urutan prioritas entri global (galeri terakhir = terpotong duluan). */
 const GLOBAL_ORDER: AssistantContext['page'][] = [
-  'pentanahan', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
+  'pentanahan', 'hi-transmisi', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
   'ultg', 'kinerja', 'dashboard', 'beranda', 'galeri',
 ];
 
@@ -236,6 +237,7 @@ export function todayId(): string {
 /** Route -> nama halaman konteks (semua halaman punya widget aktif). */
 export function routeToPage(pathname: string): AssistantContext['page'] {
   if (pathname.startsWith('/pentanahan')) return 'pentanahan';
+  if (pathname.startsWith('/hi-transmisi')) return 'hi-transmisi';
   if (pathname.startsWith('/kinerja')) return 'kinerja';
   if (pathname.startsWith('/tegakan')) return 'tegakan';
   if (pathname.startsWith('/penebangan')) return 'penebangan';
@@ -292,6 +294,11 @@ export const SUGGESTED_QUESTIONS: Record<AssistantContext['page'], string[]> = {
     'Berapa total gangguan bulan ini?',
     'Berapa gangguan Trip dan Reclose bulan ini?',
     'Penghantar mana yang paling sering gangguan bulan ini?',
+  ],
+  'hi-transmisi': [
+    'HI Transmisi berapa persen?',
+    'Penghantar mana yang HI-nya paling rendah?',
+    'Berapa tower berstatus KRITIS?',
   ],
   galeri: [
     'Ada berapa foto bulan ini?',
@@ -702,6 +709,7 @@ export const PAGE_CAPABILITIES: PageCapability[] = [
   { page: 'kerawanan', label: 'Kerawanan', route: '/kerawanan', bisa: 'Titik rawan per jenis/ULTG, Kritis Mayor', contoh: ['Berapa tower rawan petir?', 'Berapa tower berstatus Kritis Mayor?'], status: 'Live' },
   { page: 'gangguan', label: 'Gangguan', route: '/gangguan', bisa: 'Rekap gangguan per bulan/penghantar/penyebab, OPEN/overdue', contoh: ['Berapa gangguan OPEN saat ini?', 'Penyebab gangguan terbanyak apa?'], status: 'Live' },
   { page: 'pentanahan', label: 'Pentanahan (NS)', route: '/pentanahan', bisa: 'BAIK/BURUK (SKDIR) per tahun/ULTG/penghantar, % realisasi, belum diukur', contoh: ['Berapa tower pentanahan yang BURUK tahun ini?', 'Berapa % realisasi pentanahan tahun ini?'], status: 'Live' },
+  { page: 'hi-transmisi', label: 'HI Transmisi (NS)', route: '/hi-transmisi', bisa: 'HI Tower/Span per snapshot, KRITIS/WASPADA/AMAN per penghantar, tren HI', contoh: ['HI Transmisi berapa persen?', 'Penghantar mana yang HI-nya paling rendah?'], status: 'Live' },
   { page: 'ultg', label: 'ULTG', route: '/ultg', bisa: 'Rekap gangguan per ULTG, event terbaru', contoh: ['Berapa total gangguan bulan ini?', 'Penghantar mana yang paling sering gangguan bulan ini?'], status: 'Live' },
   { page: 'galeri', label: 'Galeri', route: '/galeri', bisa: 'Hanya foto (judul + bidang)', contoh: ['Ada berapa foto bulan ini?', 'Bidang apa yang paling banyak fotonya?'], status: 'Terbatas' },
 ];
@@ -769,6 +777,12 @@ export function dynamicSuggestions(ctx: AssistantContext | null, page: Assistant
         if (has(r.belumDiukur)) push('Berapa tower yang belum diukur tahun ini?');
         if (arr(r.terburuk).length > 0) push('Tower mana yang nilai pentanahannya paling tinggi?');
         if (has(r.buruk)) push('Berapa tower pentanahan yang BURUK tahun ini?');
+        break;
+      }
+      case 'hi-transmisi': {
+        if (num(r.hiTower) != null) push('HI Transmisi berapa persen?');
+        if (arr(r.phtTerendah).length > 0) push('Penghantar mana yang HI-nya paling rendah?');
+        if (has(r.kritis)) push('Berapa tower berstatus KRITIS?');
         break;
       }
       case 'ultg': {

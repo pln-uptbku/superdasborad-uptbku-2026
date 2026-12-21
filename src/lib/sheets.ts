@@ -9,6 +9,7 @@ export const SHEETS = {
   gangguan: '1HHv9iiUom0jxtqFcUtF79orS1s8j-x-sW3nxvOXAMaE',
   rekapGangguan: '1LleZ7EW5DfmrHoUvsOyigSkCXUBbGQDNAuTwfQ2ajMQ',
   pentanahan: '19BFGKRvnv3lfumAJSoG4nM0736AJTVgXlzCHv6-d0r4',
+  hiTransmisi: '1v6Kgs56szSwppuvJCc5bovV40a7lwqYP0JDUv8xOGUs',
 } as const;
 
 /** Fallback tab list (name → gid), used when tab discovery fails. Verified Oct 2026. */
@@ -43,6 +44,7 @@ export const FALLBACK_TABS: Record<string, { name: string; gid: string }[]> = {
     { name: 'CHECKLIST 2024', gid: '885393912' },
     { name: 'REALISASI 2024', gid: '1385519651' },
   ],
+  [SHEETS.hiTransmisi]: [{ name: 'HI PER PHT', gid: '536905233' }],
 };
 
 export type Grid = string[][];
