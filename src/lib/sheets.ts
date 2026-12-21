@@ -10,6 +10,7 @@ export const SHEETS = {
   rekapGangguan: '1LleZ7EW5DfmrHoUvsOyigSkCXUBbGQDNAuTwfQ2ajMQ',
   pentanahan: '19BFGKRvnv3lfumAJSoG4nM0736AJTVgXlzCHv6-d0r4',
   hiTransmisi: '1v6Kgs56szSwppuvJCc5bovV40a7lwqYP0JDUv8xOGUs',
+  cui: '1OPXXmiK98BFAfx5UXUnhcvwL-MaC_WAo76qViMQeUCo',
 } as const;
 
 /** Fallback tab list (name → gid), used when tab discovery fails. Verified Oct 2026. */
@@ -45,6 +46,11 @@ export const FALLBACK_TABS: Record<string, { name: string; gid: string }[]> = {
     { name: 'REALISASI 2024', gid: '1385519651' },
   ],
   [SHEETS.hiTransmisi]: [{ name: 'HI PER PHT', gid: '536905233' }],
+  [SHEETS.cui]: [
+    { name: 'TARIKAN CUI NS 2026', gid: '217206721' },
+    { name: 'TARIKAN CUI NS 2025', gid: '2031315085' },
+    { name: 'REKAP CUI', gid: '264696761' },
+  ],
 };
 
 export type Grid = string[][];

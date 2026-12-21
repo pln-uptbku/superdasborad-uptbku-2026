@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { Activity, Axe, ChevronDown, ChevronLeft, ChevronRight, Droplets, Gauge, Home as HomeIcon, Images, LayoutDashboard, Menu, Moon, PlugZap, RadioTower, RefreshCw, ShieldAlert, Sun, Thermometer, TreePine, Zap, X } from 'lucide-react';
+import { Activity, Axe, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Gauge, Home as HomeIcon, Images, LayoutDashboard, Menu, Moon, PlugZap, RadioTower, RefreshCw, ShieldAlert, Sun, Thermometer, TreePine, Zap, X } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { DataProvider, PageSourcesProvider, useData, usePageSourceKeys } from './lib/data';
 import { LoadingScreen, ThemeProvider, UptLogo, useTheme } from './components/ui';
@@ -18,6 +18,7 @@ const Ultg = lazy(() => import('./pages/Ultg'));
 const Galeri = lazy(() => import('./pages/Galeri'));
 const Pentanahan = lazy(() => import('./pages/Pentanahan'));
 const HiTransmisi = lazy(() => import('./pages/HiTransmisi'));
+const Cui = lazy(() => import('./pages/Cui'));
 
 interface NavItem { to: string; label: string; icon: any; end?: boolean; soon?: boolean; children?: NavItem[] }
 const NAV: NavItem[] = [
@@ -30,7 +31,7 @@ const NAV: NavItem[] = [
       { to: '/tegakan', label: '1. TEGAKAN', icon: TreePine },
       { to: '/pentanahan', label: '2. PENTANAHAN', icon: PlugZap },
       { to: '/thermovisi', label: '3. THERMOVISI', icon: Thermometer, soon: true },
-      { to: '/cui', label: '4. CUI', icon: Droplets, soon: true },
+      { to: '/cui', label: '4. CUI', icon: ClipboardCheck },
       { to: '/hi-transmisi', label: '5. HI TRANSMISI', icon: RadioTower },
     ],
   },
@@ -50,14 +51,14 @@ function Sidebar({ open, onClose, collapsed }: { open: boolean; onClose: () => v
   // (TEGAKAN / PENTANAHAN).
   const [nsOpen, setNsOpen] = useState(false);
   useEffect(() => {
-    if (pathname === '/tegakan' || pathname === '/pentanahan' || pathname === '/hi-transmisi') setNsOpen(true);
+    if (pathname === '/tegakan' || pathname === '/pentanahan' || pathname === '/cui' || pathname === '/hi-transmisi') setNsOpen(true);
   }, [pathname]);
   const linkCls = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${isActive ? 'text-white' : ''}`;
   const linkStyle = ({ isActive }: { isActive: boolean }) => (isActive
     ? { background: 'linear-gradient(135deg,#0072CE,#00AEEF)', boxShadow: '0 0 14px rgba(0,229,255,0.45)' }
     : { color: dark ? '#FFD978' : '#0b2340' });
-  const nsActive = pathname === '/tegakan' || pathname === '/pentanahan' || pathname === '/hi-transmisi';
+  const nsActive = pathname === '/tegakan' || pathname === '/pentanahan' || pathname === '/cui' || pathname === '/hi-transmisi';
   return (
     <>
       {open && <div className="fixed inset-0 bg-black/50 z-30 lg:hidden" onClick={onClose} />}
@@ -198,6 +199,7 @@ function Shell() {
             <Route path="/kinerja" element={<Kinerja />} />
             <Route path="/tegakan" element={<Tegakan />} />
             <Route path="/pentanahan" element={<Pentanahan />} />
+            <Route path="/cui" element={<Cui />} />
             <Route path="/hi-transmisi" element={<HiTransmisi />} />
             <Route path="/penebangan" element={<Penebangan />} />
             <Route path="/kerawanan" element={<Kerawanan />} />

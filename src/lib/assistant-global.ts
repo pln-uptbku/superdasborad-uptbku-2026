@@ -28,10 +28,10 @@
 // Presedensi gabungan ada di assistant.ts (buildGlobalSummary):
 // halaman yang sudah dikunjungi (filter aktif) > preload live > snapshot.
 import { fetchGrid, listTabs, MONTHS_LONG, MONTHS_SHORT, pentanahanTabs, SHEETS } from './sheets';
-import { buildPentanahanYear, hiHeadline, pctOf, TEG_STATUSES } from './parsers';
+import { buildPentanahanYear, cuiDefaultYear, cuiHeadline, cuiTargetOf, hiHeadline, pctOf, summarizeCui, TEG_STATUSES } from './parsers';
 import type {
   GangguanRow, KerawananRow, NkoMonth, NkoRow, PenebanganRow,
-  HiTransmisiData, PentanahanTower, PentanahanYearData, TegakanRow,
+  CuiData, HiTransmisiData, PentanahanTower, PentanahanYearData, TegakanRow,
 } from './parsers';
 import { parseAset, parseRekap } from './ultg';
 import type { Ultg as UltgName } from './ultg';
@@ -46,7 +46,7 @@ type Page = AssistantContext['page'];
 /** Semua sumber DataProvider — di-ensure() saat panel bot dibuka (A). */
 export const ALL_SOURCE_KEYS: SourceKey[] = [
   'nko', 'tegakan', 'penebangan', 'kerawanan', 'kerawananMap',
-  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan', 'hiTransmisi',
+  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan', 'hiTransmisi', 'cui',
 ];
 
 /** Data sumber yang sudah termuat (status ok) — bahan builder sinkron. */
@@ -59,6 +59,7 @@ export interface PreloadSources {
   gangguan?: GangguanData;
   pentanahan?: PentanahanData;
   hiTransmisi?: HiTransmisiData;
+  cui?: CuiData;
   galeri?: GaleriData;
 }
 
@@ -471,6 +472,48 @@ function buildHiTransmisi(src: PreloadSources): AssistantContext | null {
   };
 }
 
+function buildCui(src: PreloadSources): AssistantContext | null {
+  const data = src.cui;
+  if (!data) return null;
+  const tahun = cuiDefaultYear(data);
+  const rows = data.rowsByYear[tahun] ?? [];
+  if (!rows.length) return null;
+  const sum = summarizeCui(rows);
+  const tot = data.targetTotal ? cuiTargetOf(data.targetTotal, tahun) : { target: null, realisasi: null };
+  const perPht = new Map<string, { penghantar: string; bay: number; kritis: number; anomali: number }>();
+  for (const r of rows) {
+    let a = perPht.get(r.phtKey);
+    if (!a) { a = { penghantar: r.penghantar, bay: 0, kritis: 0, anomali: 0 }; perPht.set(r.phtKey, a); }
+    a.bay++; a.anomali += r.anomali;
+    if (r.status === 'KRITIS') a.kritis++;
+  }
+  return {
+    page: 'cui',
+    tahun,
+    filter: {},
+    ringkasan: {
+      headline: cuiHeadline(data, tahun),
+      tahun,
+      bayTerinspeksi: sum.total,
+      tower: sum.tower,
+      span: sum.span,
+      bayUnik: sum.bayUnik,
+      aman: sum.aman,
+      waspada: sum.waspada,
+      kritis: sum.kritis,
+      belumDinilai: sum.belumDinilai,
+      totalAnomali: sum.anomali,
+      target: tot.target,
+      realisasiTarget: tot.realisasi,
+      persenRealisasiTarget: tot.target ? Math.round((tot.realisasi ?? 0) / tot.target * 10000) / 100 : null,
+      perPhtTeratas: [...perPht.values()].sort((a, b) => b.bay - a.bay).slice(0, 5),
+      catatan: 'Kutip headline apa adanya termasuk rincian AMAN/WASPADA/KRITIS/belum dinilai dan total anomali. CUI = Climb Up Inspection 5 tahunan; bay terinspeksi dihitung per baris inspeksi (bay sama bisa lebih dari sekali). Target dari tab REKAP CUI.',
+    },
+    sumber: [`TARIKAN CUI NS ${tahun}`, 'REKAP CUI'],
+    diakses: todayId(),
+  };
+}
+
 /** Bangun konteks preload sinkron untuk halaman yang sumbernya sudah siap. */
 export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Page, AssistantContext>> {
   const out: Partial<Record<Page, AssistantContext>> = {};
@@ -484,6 +527,7 @@ export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Pa
   put('gangguan', buildGangguan(src));
   put('pentanahan', buildPentanahan(src));
   put('hi-transmisi', buildHiTransmisi(src));
+  put('cui', buildCui(src));
   return out;
 }
 
