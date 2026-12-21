@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { cuiTabs, FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
+import { cuiTabs, FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS, thermovisiTabs } from './sheets';
 import {
-  CuiData, GangguanRow, HiTransmisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
-  buildPentanahan2024, buildPentanahanYear, parseCuiRekap, parseCuiTarikan, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
+  CuiData, GangguanRow, HiTransmisiData, ThermovisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
+  buildPentanahan2024, buildPentanahanYear, parseCuiRekap, parseCuiTarikan, parseThermovisi, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
 } from './parsers';
 
 export interface NkoData { months: NkoMonth[] }
@@ -23,7 +23,7 @@ export interface PentanahanData {
   data2024: PentanahanData2024 | null;
 }
 
-type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData; hiTransmisi: HiTransmisiData; cui: CuiData };
+type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData; hiTransmisi: HiTransmisiData; cui: CuiData; thermovisi: ThermovisiData };
 export type SourceKey = keyof Sources;
 export interface SourceState<T> { status: 'idle' | 'loading' | 'ok' | 'error'; data?: T; error?: string; updatedAt?: Date }
 
@@ -166,10 +166,27 @@ const loaders: { [K in SourceKey]: () => Promise<Sources[K]> } = {
     if (!years.some((y) => rowsByYear[y].length)) throw new Error('Data CUI tidak dapat dibaca');
     return { years, rowsByYear, targets: rekapParsed.rows, targetTotal: rekapParsed.total };
   },
+  async thermovisi() {
+    // Gid tab dikenal dipin dari FALLBACK_TABS (thermovisiTabs,
+    // pelajaran PR #36); discovery hanya menambah tahun baru.
+    // Tab ASESMEN besar (2026: 15.586 baris, CSV ~4 MB) — loader
+    // ini termasuk sumber berat di preload Bot-BISA (di-stagger,
+    // tidak memblokir kirim; lihat AiAssistant).
+    const tabs = thermovisiTabs(await listTabs(SHEETS.thermovisi));
+    if (!tabs.length) throw new Error('Tab "ASESMEN THERMOVISI YYYY" tidak ditemukan');
+    const yearRows = await Promise.all(tabs.map(async (t) => ({
+      year: t.year, rows: parseThermovisi(t.year, await fetchGrid(SHEETS.thermovisi, t.gid)),
+    })));
+    const rowsByYear: Record<number, ThermovisiData['rowsByYear'][number]> = {};
+    for (const { year, rows } of yearRows) rowsByYear[year] = rows;
+    const years = yearRows.map((y) => y.year);
+    if (!years.some((y) => rowsByYear[y].length)) throw new Error('Data Thermovisi tidak dapat dibaca');
+    return { years, rowsByYear };
+  },
 };
 
 type State = { [K in SourceKey]: SourceState<Sources[K]> };
-const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' }, hiTransmisi: { status: 'idle' }, cui: { status: 'idle' } };
+const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' }, hiTransmisi: { status: 'idle' }, cui: { status: 'idle' }, thermovisi: { status: 'idle' } };
 
 interface Ctx { state: State; ensure: (k: SourceKey) => void; refresh: (keys?: SourceKey[]) => void }
 const DataCtx = createContext<Ctx | null>(null);
