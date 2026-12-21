@@ -28,10 +28,10 @@
 // Presedensi gabungan ada di assistant.ts (buildGlobalSummary):
 // halaman yang sudah dikunjungi (filter aktif) > preload live > snapshot.
 import { fetchGrid, listTabs, MONTHS_LONG, MONTHS_SHORT, pentanahanTabs, SHEETS } from './sheets';
-import { buildPentanahanYear, cuiDefaultYear, cuiHeadline, cuiTargetOf, hiHeadline, pctOf, summarizeCui, TEG_STATUSES } from './parsers';
+import { buildPentanahanYear, cuiDefaultYear, cuiHeadline, cuiTargetOf, hiHeadline, pctOf, summarizeCui, summarizeThermovisi, TEG_STATUSES, thermovisiDefaultYear, thermovisiHeadline } from './parsers';
 import type {
   GangguanRow, KerawananRow, NkoMonth, NkoRow, PenebanganRow,
-  CuiData, HiTransmisiData, PentanahanTower, PentanahanYearData, TegakanRow,
+  CuiData, HiTransmisiData, PentanahanTower, ThermovisiData, PentanahanYearData, TegakanRow,
 } from './parsers';
 import { parseAset, parseRekap } from './ultg';
 import type { Ultg as UltgName } from './ultg';
@@ -46,7 +46,7 @@ type Page = AssistantContext['page'];
 /** Semua sumber DataProvider — di-ensure() saat panel bot dibuka (A). */
 export const ALL_SOURCE_KEYS: SourceKey[] = [
   'nko', 'tegakan', 'penebangan', 'kerawanan', 'kerawananMap',
-  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan', 'hiTransmisi', 'cui',
+  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan', 'hiTransmisi', 'cui', 'thermovisi',
 ];
 
 /** Data sumber yang sudah termuat (status ok) — bahan builder sinkron. */
@@ -60,6 +60,7 @@ export interface PreloadSources {
   pentanahan?: PentanahanData;
   hiTransmisi?: HiTransmisiData;
   cui?: CuiData;
+  thermovisi?: ThermovisiData;
   galeri?: GaleriData;
 }
 
@@ -514,6 +515,48 @@ function buildCui(src: PreloadSources): AssistantContext | null {
   };
 }
 
+
+function buildThermovisi(src: PreloadSources): AssistantContext | null {
+  const data = src.thermovisi;
+  if (!data) return null;
+  const tahun = thermovisiDefaultYear(data);
+  const rows = data.rowsByYear[tahun] ?? [];
+  if (!rows.length) return null;
+  const sum = summarizeThermovisi(rows);
+  const perPht = new Map<string, { penghantar: string; titik: number; darurat: number; perbaiki: number }>();
+  for (const r of rows) {
+    let a = perPht.get(r.penghantar);
+    if (!a) { a = { penghantar: r.penghantar, titik: 0, darurat: 0, perbaiki: 0 }; perPht.set(r.penghantar, a); }
+    a.titik++;
+    if (r.kondisi === 'DARURAT') a.darurat++;
+    else if (r.kondisi === 'PERBAIKI < 3 BLN' || r.kondisi === 'PERBAIKI < 1 BLN') a.perbaiki++;
+  }
+  return {
+    page: 'thermovisi',
+    tahun,
+    filter: {},
+    ringkasan: {
+      headline: thermovisiHeadline(data, tahun),
+      tahun,
+      titikTerukur: sum.total,
+      c1: sum.c1,
+      mj: sum.mj,
+      rs: sum.rs,
+      baik: sum.baik,
+      persenBaik: sum.total ? Math.round(sum.baik / sum.total * 10000) / 100 : null,
+      periksaSaatHar: sum.periksa,
+      perbaiki3Bln: sum.perbaiki3,
+      perbaiki1Bln: sum.perbaiki1,
+      darurat: sum.darurat,
+      noData: sum.noData,
+      perPhtTeratas: [...perPht.values()].sort((a, b) => b.titik - a.titik).slice(0, 5),
+      catatan: 'WAJIB kutip headline Thermovisi lengkap apa adanya sebagai kalimat pertama jawaban (titik terukur, BAIK + %, PERIKSA SAAT HAR, PERBAIKI <3 BLN/<1 BLN, DARURAT, NO DATA) — jangan hanya menyebut satu kondisi. Kondisi apa adanya dari sheet ASESMEN THERMOVISI (tidak dihitung ulang; ambang SKDIR tidak ada di sheet). Tidak ada target/% realisasi thermovisi di dashboard.',
+    },
+    sumber: [`ASESMEN THERMOVISI ${tahun} (REKAP THERMOVISI JARINGAN)`],
+    diakses: todayId(),
+  };
+}
+
 /** Bangun konteks preload sinkron untuk halaman yang sumbernya sudah siap. */
 export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Page, AssistantContext>> {
   const out: Partial<Record<Page, AssistantContext>> = {};
@@ -528,6 +571,7 @@ export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Pa
   put('pentanahan', buildPentanahan(src));
   put('hi-transmisi', buildHiTransmisi(src));
   put('cui', buildCui(src));
+  put('thermovisi', buildThermovisi(src));
   return out;
 }
 

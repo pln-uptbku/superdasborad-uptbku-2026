@@ -134,7 +134,9 @@ export default function AiAssistant() {
   // dan rekapGangguan tetap di-ensure untuk menghangatkan cache halaman,
   // tapi tidak menahan kirim — headline kerawanan dibangun dari
   // kerawananMap (A:AD) yang jauh lebih cepat.
-  const BLOCKING_KEYS = ALL_SOURCE_KEYS.filter((k) => k !== 'kerawanan' && k !== 'rekapGangguan');
+  // Thermovisi juga tidak memblokir: tab ASESMEN 2026 ~4 MB CSV,
+        // pertanyaan thermovisi ditangani tunggu-topik di send().
+        const BLOCKING_KEYS = ALL_SOURCE_KEYS.filter((k) => k !== 'kerawanan' && k !== 'rekapGangguan' && k !== 'thermovisi');
   const recomputePending = () => {
     preloadPending.current = preloadStarted.current && (
       BLOCKING_KEYS.some((k) => {
@@ -157,7 +159,7 @@ export default function AiAssistant() {
         nko: ds.nko.data, tegakan: ds.tegakan.data,
         penebangan: ds.penebangan.data, kerawanan: ds.kerawanan.data,
         kerawananMap: ds.kerawananMap.data,
-        gangguan: ds.gangguan.data, pentanahan: ds.pentanahan.data, hiTransmisi: ds.hiTransmisi.data, cui: ds.cui.data,
+        gangguan: ds.gangguan.data, pentanahan: ds.pentanahan.data, hiTransmisi: ds.hiTransmisi.data, cui: ds.cui.data, thermovisi: ds.thermovisi.data,
         galeri: ds.galeri.data,
       };
       const built = buildSyncPreloadContexts(src);
@@ -188,7 +190,7 @@ export default function AiAssistant() {
     // 4 dtk kemudian supaya badai ~30 request bersamaan ke Google Sheets
     // tidak memperlambat semuanya (export bersamaan terukur melambat
     // berkali lipat). Tetap sekali per sesi, tetap di latar belakang.
-    const HEAVY_KEYS: typeof ALL_SOURCE_KEYS = ['tegakan', 'kerawanan', 'pentanahan', 'rekapGangguan'];
+    const HEAVY_KEYS: typeof ALL_SOURCE_KEYS = ['tegakan', 'kerawanan', 'pentanahan', 'rekapGangguan', 'thermovisi'];
     for (const k of ALL_SOURCE_KEYS) if (!HEAVY_KEYS.includes(k)) ensure(k);
     setTimeout(() => { for (const k of HEAVY_KEYS) ensure(k); }, 4000);
     buildFromState();
@@ -313,7 +315,8 @@ export default function AiAssistant() {
     // Topik halaman yang ditanyakan (bila terdeteksi): tunggu hanya
     // sampai data halaman itu siap — bukan seluruh preload — dan tidak
     // menunggu sama sekali bila snapshot/preload topik itu sudah ada.
-    const topicPage = /\bcui\b|climb up/i.test(q) ? 'cui'
+    const topicPage = /thermovisi|thermo/i.test(q) ? 'thermovisi'
+      : /\bcui\b|climb up/i.test(q) ? 'cui'
       : /\bhi\b|health index|hi transmisi/i.test(q) ? 'hi-transmisi'
       : /pentanahan|grounding/i.test(q) ? 'pentanahan'
       : /penebangan|tebang|pangkas/i.test(q) ? 'penebangan'

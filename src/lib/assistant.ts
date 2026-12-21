@@ -17,7 +17,7 @@ import { loadSnapshot, saveSnapshotEntries } from './assistant-global';
 import type { SnapshotEntry } from './assistant-global';
 
 export interface AssistantContext {
-  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri' | 'hi-transmisi' | 'cui';
+  page: 'dashboard' | 'pentanahan' | 'beranda' | 'kinerja' | 'tegakan' | 'penebangan' | 'kerawanan' | 'gangguan' | 'ultg' | 'galeri' | 'hi-transmisi' | 'cui' | 'thermovisi';
   tahun?: number;
   filter?: Record<string, string>;
   ringkasan: Record<string, unknown>;
@@ -99,13 +99,14 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   // menyebut realisasi/target, tanpa rincian bay/status/anomali).
   'hi-transmisi': ['headline', 'catatan', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
   cui: ['headline', 'catatan', 'tahun', 'bayTerinspeksi', 'tower', 'span', 'bayUnik', 'aman', 'waspada', 'kritis', 'belumDinilai', 'totalAnomali', 'target', 'realisasiTarget', 'persenRealisasiTarget', 'perPhtTeratas'],
+  thermovisi: ['headline', 'catatan', 'tahun', 'titikTerukur', 'c1', 'mj', 'rs', 'baik', 'persenBaik', 'periksaSaatHar', 'perbaiki3Bln', 'perbaiki1Bln', 'darurat', 'noData', 'perPhtTeratas'],
   ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };
 
 /** Urutan prioritas entri global (galeri terakhir = terpotong duluan). */
 const GLOBAL_ORDER: AssistantContext['page'][] = [
-  'pentanahan', 'hi-transmisi', 'cui', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
+  'pentanahan', 'hi-transmisi', 'cui', 'thermovisi', 'penebangan', 'kerawanan', 'tegakan', 'gangguan',
   'ultg', 'kinerja', 'dashboard', 'beranda', 'galeri',
 ];
 
@@ -244,6 +245,7 @@ export function routeToPage(pathname: string): AssistantContext['page'] {
   if (pathname.startsWith('/pentanahan')) return 'pentanahan';
   if (pathname.startsWith('/hi-transmisi')) return 'hi-transmisi';
   if (pathname.startsWith('/cui')) return 'cui';
+  if (pathname.startsWith('/thermovisi')) return 'thermovisi';
   if (pathname.startsWith('/kinerja')) return 'kinerja';
   if (pathname.startsWith('/tegakan')) return 'tegakan';
   if (pathname.startsWith('/penebangan')) return 'penebangan';
@@ -310,6 +312,11 @@ export const SUGGESTED_QUESTIONS: Record<AssistantContext['page'], string[]> = {
     'Berapa bay CUI yang KRITIS tahun ini?',
     'Berapa total anomali CUI tahun ini?',
     'Berapa % realisasi CUI vs target?',
+  ],
+  thermovisi: [
+    'Berapa titik thermovisi yang DARURAT tahun ini?',
+    'Berapa % titik thermovisi yang BAIK tahun ini?',
+    'Berapa titik thermovisi yang harus diperbaiki?',
   ],
   galeri: [
     'Ada berapa foto bulan ini?',
@@ -722,6 +729,7 @@ export const PAGE_CAPABILITIES: PageCapability[] = [
   { page: 'pentanahan', label: 'Pentanahan (NS)', route: '/pentanahan', bisa: 'BAIK/BURUK (SKDIR) per tahun/ULTG/penghantar, % realisasi, belum diukur', contoh: ['Berapa tower pentanahan yang BURUK tahun ini?', 'Berapa % realisasi pentanahan tahun ini?'], status: 'Live' },
   { page: 'hi-transmisi', label: 'HI Transmisi (NS)', route: '/hi-transmisi', bisa: 'HI Tower/Span per snapshot, KRITIS/WASPADA/AMAN per penghantar, tren HI', contoh: ['HI Transmisi berapa persen?', 'Penghantar mana yang HI-nya paling rendah?'], status: 'Live' },
   { page: 'cui', label: 'CUI (NS)', route: '/cui', bisa: 'Climb Up Inspection per tahun: bay AMAN/WASPADA/KRITIS, anomali, realisasi vs target per penghantar', contoh: ['Berapa bay CUI yang KRITIS tahun ini?', 'Berapa % realisasi CUI vs target?'], status: 'Live' },
+  { page: 'thermovisi', label: 'Thermovisi (NS)', route: '/thermovisi', bisa: 'Titik ukur suhu per tahun: BAIK/PERIKSA SAAT HAR/PERBAIKI/DARURAT per penghantar', contoh: ['Berapa titik thermovisi yang DARURAT tahun ini?', 'Berapa % titik thermovisi yang BAIK tahun ini?'], status: 'Live' },
   { page: 'ultg', label: 'ULTG', route: '/ultg', bisa: 'Rekap gangguan per ULTG, event terbaru', contoh: ['Berapa total gangguan bulan ini?', 'Penghantar mana yang paling sering gangguan bulan ini?'], status: 'Live' },
   { page: 'galeri', label: 'Galeri', route: '/galeri', bisa: 'Hanya foto (judul + bidang)', contoh: ['Ada berapa foto bulan ini?', 'Bidang apa yang paling banyak fotonya?'], status: 'Terbatas' },
 ];
@@ -801,6 +809,12 @@ export function dynamicSuggestions(ctx: AssistantContext | null, page: Assistant
         if (has(r.kritis)) push('Berapa bay CUI yang KRITIS tahun ini?');
         if (has(r.totalAnomali)) push('Berapa total anomali CUI tahun ini?');
         if (num(r.persenRealisasiTarget) != null) push('Berapa % realisasi CUI vs target?');
+        break;
+      }
+      case 'thermovisi': {
+        if (has(r.darurat)) push('Berapa titik thermovisi yang DARURAT tahun ini?');
+        if (num(r.persenBaik) != null) push('Berapa % titik thermovisi yang BAIK tahun ini?');
+        if (has(r.perbaiki3Bln) || has(r.perbaiki1Bln)) push('Berapa titik thermovisi yang harus diperbaiki?');
         break;
       }
       case 'ultg': {

@@ -1162,3 +1162,140 @@ export function cuiHeadline(data: CuiData, tahun = cuiDefaultYear(data)): string
   const pct = tot.target ? `, realisasi vs target ${fmtNum(tot.realisasi)} dari ${fmtNum(tot.target)} (${fmtNum((tot.realisasi ?? 0) / tot.target * 100, 2)}%)` : '';
   return `CUI ${tahun}: ${fmtNum(s.total)} bay terinspeksi (Tower ${fmtNum(s.tower)}, Span ${fmtNum(s.span)}), AMAN ${fmtNum(s.aman)}, WASPADA ${fmtNum(s.waspada)}, KRITIS ${fmtNum(s.kritis)}, belum dinilai ${fmtNum(s.belumDinilai)}, total anomali ${fmtNum(s.anomali)}${pct}.`;
 }
+
+/* ============================================================
+ * THERMOVISI (NS) — sheet "REKAP THERMOVISI JARINGAN UPT
+ * BENGKULU" tab ASESMEN THERMOVISI YYYY. Satu baris = satu titik
+ * ukur (peralatan). Kondisi dipakai APA ADANYA dari sheet
+ * (BAIK/PERIKSA SAAT HAR/PERBAIKI < 3 BLN/PERBAIKI < 1 BLN/
+ * DARURAT/NO DATA) — tab PERHITUNGAN SKDIR kosong, ambang
+ * delta/suhu tidak ada di sheet, jadi TIDAK dihitung ulang
+ * (default rencana §5.1). Tanpa % realisasi/target: tab TARGET
+ * DAN REALISASI layout-nya multi-tabel rapuh (default §5.2).
+ * Struktur 2025 beda dari 2026 (tanpa Ideqp/Catatan, satu kolom
+ * Delta, blok hitung ulang desimal-koma di kanan) — parser per
+ * nama header kemunculan pertama, blok kanan terabaikan.
+ * Outlier nyata (Suhu Kawat maks 1.360, Delta ekstrem) tidak
+ * menggagalkan parser: nilai tak terbaca -> null, angka ekstrem
+ * ditampilkan apa adanya di tabel; kartu hanya hitungan kondisi.
+ * ============================================================ */
+export type ThermovisiKondisi = 'BAIK' | 'PERIKSA SAAT HAR' | 'PERBAIKI < 3 BLN' | 'PERBAIKI < 1 BLN' | 'DARURAT' | 'NO DATA';
+export interface ThermovisiRow {
+  tahun: number;
+  ultg: string; // PEKALONGAN | LAHAT | ''
+  gardu: string;
+  penghantar: string;
+  lokasi: string;
+  pst: string; // jenis titik: C1 | MJ | RS | lainnya apa adanya
+  alat: string;
+  tanggal: Date | null;
+  suhuObjek: number | null;
+  suhuKawat: number | null;
+  delta: number | null; // Delta I Max (2026) / Delta (2025)
+  kondisi: ThermovisiKondisi;
+  catatan: string;
+}
+export interface ThermovisiData {
+  years: number[]; // menurun, terbaru dulu
+  rowsByYear: Record<number, ThermovisiRow[]>;
+}
+
+const thermovisiKondisiOf = (raw: string): ThermovisiKondisi => {
+  const s = raw.trim().toUpperCase().replace(/\s+/g, ' ');
+  if (s === 'BAIK') return 'BAIK';
+  if (s.startsWith('PERIKSA')) return 'PERIKSA SAAT HAR';
+  if (/PERBAIKI\s*<\s*3\s*BLN/.test(s)) return 'PERBAIKI < 3 BLN';
+  if (/PERBAIKI\s*<\s*1\s*BLN/.test(s)) return 'PERBAIKI < 1 BLN';
+  if (s.startsWith('DARURAT')) return 'DARURAT';
+  return 'NO DATA';
+};
+
+export function parseThermovisi(tahun: number, grid: Grid): ThermovisiRow[] {
+  const hIdx = grid.findIndex((r) => {
+    const cells = (r ?? []).map((c) => cell([c], 0).toUpperCase());
+    return cells.includes('PENGHANTAR') && cells.includes('KONDISI') && cells.includes('LOKASI');
+  });
+  if (hIdx < 0) return [];
+  const header = grid[hIdx] ?? [];
+  const col = (name: string) => header.findIndex((c) => cell([c], 0).toUpperCase() === name);
+  const C = {
+    ultg: col('ULTG'), gardu: col('GARDU'), pht: col('PENGHANTAR'), lokasi: col('LOKASI'),
+    pst: col('PST'), alat: col('ALAT'), tanggal: col('TANGGAL'),
+    suhuObjek: col('SUHU OBJEK'), suhuKawat: col('SUHU KAWAT'),
+    // 2026: Delta I Max; 2025: satu kolom Delta (kemunculan pertama,
+    // bukan blok hitung ulang di kanan).
+    delta: col('DELTA I MAX') >= 0 ? col('DELTA I MAX') : col('DELTA'),
+    kondisi: col('KONDISI'), catatan: col('CATATAN'),
+  };
+  const out: ThermovisiRow[] = [];
+  for (let r = hIdx + 1; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    const penghantar = cell(row, C.pht).replace(/\s+/g, ' ');
+    const lokasi = cell(row, C.lokasi);
+    if (!penghantar || !lokasi) continue;
+    const ultgRaw = cell(row, C.ultg).toUpperCase();
+    out.push({
+      tahun,
+      ultg: ultgRaw.includes('LAHAT') ? 'LAHAT' : ultgRaw.includes('PEKALONGAN') ? 'PEKALONGAN' : '',
+      gardu: cell(row, C.gardu),
+      penghantar,
+      lokasi,
+      pst: cell(row, C.pst).toUpperCase(),
+      alat: cell(row, C.alat),
+      tanggal: parseDate(cell(row, C.tanggal), 'dmy'),
+      suhuObjek: num(cell(row, C.suhuObjek)),
+      suhuKawat: num(cell(row, C.suhuKawat)),
+      delta: C.delta >= 0 ? num(cell(row, C.delta)) : null,
+      kondisi: thermovisiKondisiOf(cell(row, C.kondisi)),
+      catatan: C.catatan >= 0 ? cell(row, C.catatan) : '',
+    });
+  }
+  return out;
+}
+
+export interface ThermovisiSummary {
+  total: number; baik: number; periksa: number; perbaiki3: number; perbaiki1: number;
+  darurat: number; noData: number; nonBaik: number;
+  c1: number; mj: number; rs: number; bebanRendah: number; suhuKawatEkstrem: number;
+}
+export function summarizeThermovisi(rows: ThermovisiRow[]): ThermovisiSummary {
+  const s: ThermovisiSummary = {
+    total: rows.length, baik: 0, periksa: 0, perbaiki3: 0, perbaiki1: 0,
+    darurat: 0, noData: 0, nonBaik: 0, c1: 0, mj: 0, rs: 0, bebanRendah: 0, suhuKawatEkstrem: 0,
+  };
+  for (const r of rows) {
+    if (r.kondisi === 'BAIK') s.baik++;
+    else if (r.kondisi === 'PERIKSA SAAT HAR') s.periksa++;
+    else if (r.kondisi === 'PERBAIKI < 3 BLN') s.perbaiki3++;
+    else if (r.kondisi === 'PERBAIKI < 1 BLN') s.perbaiki1++;
+    else if (r.kondisi === 'DARURAT') s.darurat++;
+    else s.noData++;
+    if (r.pst === 'C1') s.c1++;
+    else if (r.pst === 'MJ') s.mj++;
+    else if (r.pst === 'RS') s.rs++;
+    if (/beban rendah/i.test(r.catatan)) s.bebanRendah++;
+    // Suhu kawat >300 °C tidak masuk akal untuk jaringan — dugaan
+    // salah ketik di sheet (maks terbaca 1.360), dihitung untuk
+    // catatan halaman, nilainya sendiri tidak diubah.
+    if (r.suhuKawat != null && r.suhuKawat > 300) s.suhuKawatEkstrem++;
+  }
+  s.nonBaik = s.total - s.baik;
+  return s;
+}
+
+/** Tahun default Thermovisi: tahun berjalan bila datanya ada,
+ *  selain itu tahun terbaru berdata (pola Pentanahan/CUI). */
+export function thermovisiDefaultYear(data: ThermovisiData): number {
+  const nowY = new Date().getFullYear();
+  return data.years.includes(nowY) ? nowY : (data.years[0] ?? nowY);
+}
+
+/** Headline Thermovisi eksplisit berangka untuk konteks Bot-BISA
+ *  (angka live dari parser) — dipakai halaman + builder global. */
+export function thermovisiHeadline(data: ThermovisiData, tahun = thermovisiDefaultYear(data)): string {
+  const rows = data.rowsByYear[tahun] ?? [];
+  if (!rows.length) return '';
+  const s = summarizeThermovisi(rows);
+  const pctBaik = s.total ? ` (${fmtNum(s.baik / s.total * 100, 2)}%)` : '';
+  return `Thermovisi ${tahun}: ${fmtNum(s.total)} titik terukur (C1 ${fmtNum(s.c1)}, MJ ${fmtNum(s.mj)}, RS ${fmtNum(s.rs)}), BAIK ${fmtNum(s.baik)}${pctBaik}, PERIKSA SAAT HAR ${fmtNum(s.periksa)}, PERBAIKI <3 BLN ${fmtNum(s.perbaiki3)}, PERBAIKI <1 BLN ${fmtNum(s.perbaiki1)}, DARURAT ${fmtNum(s.darurat)}, NO DATA ${fmtNum(s.noData)}.`;
+}

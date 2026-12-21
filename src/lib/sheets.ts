@@ -11,6 +11,7 @@ export const SHEETS = {
   pentanahan: '19BFGKRvnv3lfumAJSoG4nM0736AJTVgXlzCHv6-d0r4',
   hiTransmisi: '1v6Kgs56szSwppuvJCc5bovV40a7lwqYP0JDUv8xOGUs',
   cui: '1OPXXmiK98BFAfx5UXUnhcvwL-MaC_WAo76qViMQeUCo',
+  thermovisi: '1eF0Xvz1Wu3ss6aHgOY_4izte1WR3jALUjxcHzp33eAA',
 } as const;
 
 /** Fallback tab list (name → gid), used when tab discovery fails. Verified Oct 2026. */
@@ -50,6 +51,10 @@ export const FALLBACK_TABS: Record<string, { name: string; gid: string }[]> = {
     { name: 'TARIKAN CUI NS 2026', gid: '217206721' },
     { name: 'TARIKAN CUI NS 2025', gid: '2031315085' },
     { name: 'REKAP CUI', gid: '264696761' },
+  ],
+  [SHEETS.thermovisi]: [
+    { name: 'ASESMEN THERMOVISI 2026', gid: '382457475' },
+    { name: 'ASESMEN THERMOVISI 2025', gid: '1217382585' },
   ],
 };
 
@@ -171,6 +176,27 @@ export function cuiTabs(tabs: { name: string; gid: string }[]): {
     tarikan: [...byYear.values()].sort((a, b) => b.year - a.year),
     rekap: rekap ?? { name: 'REKAP CUI', gid: '264696761' },
   };
+}
+
+/** Peta tab Thermovisi: gid tab terverifikasi (FALLBACK_TABS) SELALU
+ *  menang atas discovery htmlview — pelajaran PR #36 (discovery di
+ *  browser login bisa menyimpang dari sesi publik). Discovery hanya
+ *  MENAMBAH tahun baru ASESMEN THERMOVISI YYYY yang belum ada di
+ *  fallback supaya tahun depan otomatis muncul. Tab lain (TARGET DAN
+ *  REALISASI yang layout-nya multi-tabel rapuh, pivot, jadwal,
+ *  PERHITUNGAN SKDIR yang kosong) tidak dibaca v1 — default rencana
+ *  §5.1–§5.2: kondisi apa adanya dari sheet, tanpa % realisasi. */
+export function thermovisiTabs(tabs: { name: string; gid: string }[]): { year: number; name: string; gid: string }[] {
+  const byYear = new Map<number, { year: number; name: string; gid: string }>();
+  for (const t of FALLBACK_TABS[SHEETS.thermovisi]) {
+    const m = t.name.trim().match(/^ASESMEN THERMOVISI (\d{4})$/i);
+    if (m) byYear.set(+m[1], { year: +m[1], name: t.name, gid: t.gid });
+  }
+  for (const t of tabs) {
+    const m = t.name.trim().match(/^ASESMEN THERMOVISI (\d{4})$/i);
+    if (m && !byYear.has(+m[1])) byYear.set(+m[1], { year: +m[1], name: t.name, gid: t.gid });
+  }
+  return [...byYear.values()].sort((a, b) => b.year - a.year);
 }
 
 /** Fetch one tab as a CSV grid (no cache). */
