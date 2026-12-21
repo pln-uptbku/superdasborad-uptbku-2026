@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Responsive
 import { RadioTower } from 'lucide-react';
 import { useData, usePageSources, useSource } from '../lib/data';
 import { setAssistantContext, todayId } from '../lib/assistant';
-import { HiBlock, HiRow, HiTransmisiData } from '../lib/parsers';
+import { hiHeadline, HiBlock, HiRow, HiTransmisiData } from '../lib/parsers';
 import { fmtNum } from '../lib/sheets';
 import { C, Card, ChartCard, Col, Gate, PageHeader, Select, SortableTable, StatCard, useChartTheme } from '../components/ui';
 import { SimplePie } from '../components/charts';
@@ -31,6 +31,7 @@ const pct = (v: number | null | undefined) => (v == null ? '—' : `${fmtNum(v, 
 const hiColor = (v: number | null | undefined) => (v == null ? C.blue : v >= 95 ? C.ok : v >= 90 ? C.warn : C.crit);
 const shortPht = (pht: string) => pht.replace(/^TRS\s+\d+KV\s+/i, '');
 
+
 function Body({ data }: { data: HiTransmisiData }) {
   const [ultg, setUltg] = useState('Semua');
   const tot = data.tower.total;
@@ -39,11 +40,21 @@ function Body({ data }: { data: HiTransmisiData }) {
   const pek = ultgHi('PEKALONGAN');
   const lah = ultgHi('LAHAT');
   const inUltg = (r: HiRow) => ultg === 'Semua' || r.ultg === ultg;
+  // Kartu + donat mengikuti filter ULTG (pola Pentanahan: kartu mengikuti
+  // filter struktural). Ringkasan terpilih = baris TOTAL sheet bila Semua,
+  // baris subtotal ULTG sheet bila terfilter — bukan jumlah baris PHT.
+  const sel = ultg === 'Semua' ? tot : data.tower.ultgRows.find((u) => u.ultg === ultg) ?? tot;
+  const spanSel = ultg === 'Semua' ? spanTot : data.span.ultgRows.find((u) => u.ultg === ultg) ?? spanTot;
+  const scope = ultg === 'Semua' ? 'UPT Bengkulu' : `ULTG ${ultg}`;
   const towerRows = useMemo(() => data.tower.rows.filter(inUltg), [data, ultg]); // eslint-disable-line
   const spanRows = useMemo(() => data.span.rows.filter(inUltg), [data, ultg]); // eslint-disable-line
   const terendah = useMemo(
     () => [...data.tower.rows].filter((r) => r.hi != null).sort((a, b) => (a.hi ?? 0) - (b.hi ?? 0)),
     [data],
+  );
+  const terendahSel = useMemo(
+    () => terendah.filter(inUltg),
+    [terendah, ultg], // eslint-disable-line
   );
 
   // Konteks AI Assistant — angka yang sama dengan kartu di bawah.
@@ -51,6 +62,7 @@ function Body({ data }: { data: HiTransmisiData }) {
     page: 'hi-transmisi' as const,
     filter: (ultg !== 'Semua' ? { ultg } : {}) as Record<string, string>,
     ringkasan: {
+      headline: hiHeadline(data),
       tanggalSnapshot: data.tanggal,
       hiTower: tot?.hi ?? null,
       hiSpan: spanTot?.hi ?? null,
@@ -59,10 +71,14 @@ function Body({ data }: { data: HiTransmisiData }) {
       aman: tot?.aman ?? null,
       belumBerstatus: tot?.belumBerstatus ?? null,
       totalTower: tot?.jml ?? null,
+      kritisSpan: spanTot?.kritis ?? null,
+      waspadaSpan: spanTot?.waspada ?? null,
+      amanSpan: spanTot?.aman ?? null,
+      totalSpan: spanTot?.jml ?? null,
       hiPekalongan: pek?.hi ?? null,
       hiLahat: lah?.hi ?? null,
       phtTerendah: terendah.slice(0, 5).map((r) => ({ pht: r.pht, hi: r.hi, kritis: r.kritis })),
-      catatan: 'HI% apa adanya dari sheet MONITORING HI TRANSMISI tab HI PER PHT (snapshot harian); belumBerstatus = total tower dikurangi KRITIS+WASPADA+AMAN.',
+      catatan: 'Kutip headline apa adanya termasuk tanda % dan rincian KRITIS/WASPADA/AMAN/belum berstatus. HI% apa adanya dari sheet MONITORING HI TRANSMISI tab HI PER PHT (snapshot harian); belumBerstatus = JML sheet dikurangi KRITIS+WASPADA+AMAN.',
     },
     sumber: ['HI PER PHT (MONITORING HI TRANSMISI)'],
     diakses: todayId(),
@@ -76,34 +92,36 @@ function Body({ data }: { data: HiTransmisiData }) {
     <div className="space-y-5">
       <PageHeader
         title={<>HI Transmisi (NS)</>}
-        subtitle={<>Sheet “MONITORING HI TRANSMISI UPT BENGKULU” tab HI PER PHT · snapshot <b className="t-accent">{data.tanggal}</b>{tot ? <> · HI Tower <b className="t-accent">{pct(tot.hi)}</b> · {fmtNum(tot.kritis)} KRITIS · {fmtNum(tot.waspada)} WASPADA · {fmtNum(tot.aman)} AMAN dari {fmtNum(tot.jml)} tower</> : ''}</>}
+        subtitle={<>Sheet “MONITORING HI TRANSMISI UPT BENGKULU” tab HI PER PHT · snapshot <b className="t-accent">{data.tanggal}</b>{sel ? <> · {scope}: HI Tower <b className="t-accent">{pct(sel.hi)}</b> · {fmtNum(sel.kritis)} KRITIS · {fmtNum(sel.waspada)} WASPADA · {fmtNum(sel.aman)} AMAN · {fmtNum(sel.belumBerstatus)} belum berstatus dari {fmtNum(sel.jml)} tower</> : ''}</>}
         right={
           <div className="w-[200px]">
             <Select label="ULTG" value={ultg} onChange={setUltg} options={['Semua', 'PEKALONGAN', 'LAHAT']} />
           </div>
         } />
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
-        <StatCard label="HI Tower" value={pct(tot?.hi)} color={hiColor(tot?.hi)} icon={<RadioTower />} sub={`snapshot ${data.tanggal}`} />
-        <StatCard label="HI Span" value={pct(spanTot?.hi)} color={hiColor(spanTot?.hi)} sub={spanTot ? `${fmtNum(spanTot.kritis)} KRITIS · ${fmtNum(spanTot.waspada)} WASPADA` : undefined} />
-        <StatCard label="KRITIS" value={fmtNum(tot?.kritis)} color={C.crit} sub="tower" />
-        <StatCard label="WASPADA" value={fmtNum(tot?.waspada)} color={C.warn} sub="tower" />
-        <StatCard label="AMAN" value={fmtNum(tot?.aman)} color={C.ok} sub="tower" />
-        <StatCard label="Belum Berstatus" value={fmtNum(tot?.belumBerstatus)} color={C.blue} sub={tot ? `dari ${fmtNum(tot.jml)} tower` : undefined} />
+        <StatCard label={`HI Tower — ${scope}`} value={pct(sel?.hi)} color={hiColor(sel?.hi)} icon={<RadioTower />} sub={`snapshot ${data.tanggal}`} />
+        <StatCard label={`HI Span — ${scope}`} value={pct(spanSel?.hi)} color={hiColor(spanSel?.hi)} sub={spanSel ? `${fmtNum(spanSel.kritis)} KRITIS · ${fmtNum(spanSel.waspada)} WASPADA · dari ${fmtNum(spanSel.jml)} span` : undefined} />
+        <StatCard label="KRITIS" value={fmtNum(sel?.kritis)} color={C.crit} sub={`tower ${scope}`} />
+        <StatCard label="WASPADA" value={fmtNum(sel?.waspada)} color={C.warn} sub={`tower ${scope}`} />
+        <StatCard label="AMAN" value={fmtNum(sel?.aman)} color={C.ok} sub={`tower ${scope}`} />
+        <StatCard label="Belum Berstatus" value={fmtNum(sel?.belumBerstatus)} color={C.blue} sub={sel ? `dari ${fmtNum(sel.jml)} tower ${scope}` : undefined} />
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard label="HI ULTG Pekalongan" value={pct(pek?.hi)} color={hiColor(pek?.hi)} sub={pek ? `${fmtNum(pek.jml)} tower · ${fmtNum(pek.kritis)} KRITIS` : undefined} />
         <StatCard label="HI ULTG Lahat" value={pct(lah?.hi)} color={hiColor(lah?.hi)} sub={lah ? `${fmtNum(lah.jml)} tower · ${fmtNum(lah.kritis)} KRITIS` : undefined} />
-        <StatCard label="PHT HI Terendah" value={pct(terendah[0]?.hi)} color={C.crit} sub={terendah[0]?.pht} />
+        <StatCard label={`PHT HI Terendah — ${scope}`} value={pct(terendahSel[0]?.hi)} color={C.crit} sub={terendahSel[0]?.pht} />
         <StatCard label="Snapshot" value={data.tanggal} color={C.cyan} sub={data.tanggalPrev ? `sebelumnya ${data.tanggalPrev}` : undefined} />
       </div>
-      <Charts data={data} rows={towerRows} />
+      <Charts data={data} rows={towerRows} sel={sel} ultg={ultg} scope={scope} />
       <BlockTable title={`HI Tower per Penghantar${ultg !== 'Semua' ? ` — ULTG ${ultg}` : ''}`} block={data.tower} rows={towerRows} ultg={ultg} />
       <BlockTable title={`HI Span per Penghantar${ultg !== 'Semua' ? ` — ULTG ${ultg}` : ''}`} block={data.span} rows={spanRows} ultg={ultg} />
       <Card>
         <div className="text-xs t-muted">
           HI% ditampilkan apa adanya dari sheet (tidak dihitung ulang). Belum Berstatus adalah turunan selisih
-          JML − (KRITIS+WASPADA+AMAN); baris PLTU-PBAAI menyumbang AMAN tanpa JML di sheet sehingga selisih ini
-          perlu dibaca sebagai indikator, bukan hitungan resmi. Target HI 2026 belum ada di sheet sehingga halaman
+          JML baris TOTAL/subtotal sheet − (KRITIS+WASPADA+AMAN) — bukan jumlah baris penghantar. Baris PLTU-PBAAI
+          menyumbang AMAN tanpa JML di sheet, sehingga pada blok Span jumlah berstatus bisa melebihi JML
+          (belum berstatus negatif); selisih ini perlu dibaca sebagai indikator, bukan hitungan resmi.
+          Target HI 2026 belum ada di sheet sehingga halaman
           ini tampil tanpa target. Detail per tower (tab HI PROKER) menyusul di fase berikutnya.
         </div>
       </Card>
@@ -112,7 +130,7 @@ function Body({ data }: { data: HiTransmisiData }) {
   );
 }
 
-function Charts({ data, rows }: { data: HiTransmisiData; rows: HiRow[] }) {
+function Charts({ data, rows, sel, ultg, scope }: { data: HiTransmisiData; rows: HiRow[]; sel: HiRow | null; ultg: string; scope: string }) {
   const t = useChartTheme();
   const axis = { tick: { fill: t.axis, fontSize: 10 } };
   const barHi = useMemo(
@@ -129,19 +147,20 @@ function Charts({ data, rows }: { data: HiTransmisiData; rows: HiRow[] }) {
     () => data.tren.map((p) => ({ ...p, label: p.tanggal.replace(/\/\d{4}$/, '') })),
     [data],
   );
-  const tot = data.tower.total;
+  const tot = sel;
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
-      <ChartCard title="1. Komposisi Tower" height={300}>
+      <ChartCard title={`1. Komposisi Tower — ${scope}`} height={300}>
         <SimplePie
           data={[
             { name: 'AMAN', value: tot?.aman ?? 0 },
             { name: 'WASPADA', value: tot?.waspada ?? 0 },
             { name: 'KRITIS', value: tot?.kritis ?? 0 },
+            ...(tot && (tot.belumBerstatus ?? 0) > 0 ? [{ name: 'BELUM BERSTATUS', value: tot.belumBerstatus ?? 0 }] : []),
           ]}
-          colors={{ AMAN: C.ok, WASPADA: C.warn, KRITIS: C.crit }} />
+          colors={{ AMAN: C.ok, WASPADA: C.warn, KRITIS: C.crit, 'BELUM BERSTATUS': C.blue }} />
       </ChartCard>
-      <ChartCard title="2. Tren HI% Snapshot Harian" height={300}>
+      <ChartCard title={`2. Tren HI% Snapshot Harian — ${scope}`} height={300}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={tren} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
             <CartesianGrid stroke={t.grid} vertical={false} />
@@ -149,10 +168,15 @@ function Charts({ data, rows }: { data: HiTransmisiData; rows: HiRow[] }) {
             <YAxis {...axis} domain={['dataMin - 1', 100]} tickFormatter={(v: number) => `${fmtNum(v, 0)}%`} />
             <Tooltip {...t.tooltip} formatter={(v: number, n: string) => [pct(v), n]} />
             <Legend formatter={(v) => <span style={{ color: t.legend.color }}>{v}</span>} />
-            <Line type="monotone" dataKey="tower" name="HI Tower" stroke={C.cyan} strokeWidth={2.5} dot={false} />
-            <Line type="monotone" dataKey="span" name="HI Span" stroke={C.ok} strokeWidth={2} dot={false} />
-            <Line type="monotone" dataKey="pekalongan" name="Pekalongan" stroke={C.warn} strokeWidth={1.5} dot={false} />
-            <Line type="monotone" dataKey="lahat" name="Lahat" stroke={C.purple} strokeWidth={1.5} dot={false} />
+            {ultg === 'Semua' ? (<>
+              <Line type="monotone" dataKey="tower" name="HI Tower UPT" stroke={C.cyan} strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="span" name="HI Span UPT" stroke={C.ok} strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="pekalongan" name="Pekalongan" stroke={C.warn} strokeWidth={1.5} dot={false} />
+              <Line type="monotone" dataKey="lahat" name="Lahat" stroke={C.purple} strokeWidth={1.5} dot={false} />
+            </>) : (<>
+              <Line type="monotone" dataKey={ultg === 'PEKALONGAN' ? 'pekalongan' : 'lahat'} name={`HI Tower ${scope}`} stroke={C.cyan} strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="tower" name="HI Tower UPT (pembanding)" stroke={C.warn} strokeWidth={1.5} strokeDasharray="5 4" dot={false} />
+            </>)}
           </LineChart>
         </ResponsiveContainer>
       </ChartCard>
@@ -214,8 +238,9 @@ function BlockTable({ title, block, rows, ultg }: { title: string; block: HiBloc
       <SortableTable rows={rows} cols={cols} />
       {summary && (
         <div className="text-xs t-muted mt-3">
-          {ultg === 'Semua' ? 'Total UPT Bengkulu' : `Subtotal ULTG ${ultg}`}: JML {fmtNum(summary.jml)} {unit.toLowerCase()} ·
+          {ultg === 'Semua' ? 'Total UPT Bengkulu (baris TOTAL sheet)' : `Subtotal ULTG ${ultg} (baris subtotal sheet)`}: JML {fmtNum(summary.jml)} {unit.toLowerCase()} ·
           KRITIS {fmtNum(summary.kritis)} · WASPADA {fmtNum(summary.waspada)} · AMAN {fmtNum(summary.aman)} ·
+          BELUM BERSTATUS {fmtNum(summary.belumBerstatus)} ·
           HI {pct(summary.hi)}{summary.selisihHi != null ? <> (selisih {summary.selisihHi > 0 ? '+' : ''}{fmtNum(summary.selisihHi, 2)}% vs snapshot sebelumnya)</> : ''}.
         </div>
       )}

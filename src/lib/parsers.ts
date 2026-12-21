@@ -1,4 +1,4 @@
-import { cell, Grid, MONTHS_SHORT, monthIndex, num, num0, parseDate } from './sheets';
+import { cell, fmtNum, Grid, MONTHS_SHORT, monthIndex, num, num0, parseDate } from './sheets';
 
 /* ============================================================
  * KINERJA NKO — monthly tabs "1.JAN" … "12.DES"
@@ -918,6 +918,18 @@ function parseHiBlock(grid: Grid, headerIdx: number): { block: HiBlock; dates: s
     if (ultgSub) ultgRows.push(hiRow); else rows.push(hiRow);
   }
   if (!rows.length && !total) return null;
+  // JML total/subtotal diambil apa adanya dari baris TOTAL/ULTG sheet
+  // (bukan jumlah baris PHT): selisihnya terhadap KRITIS+WASPADA+AMAN
+  // adalah "belum berstatus" (tower 18/12/2026: JML 2.424 vs berstatus
+  // 2.261 = 163, seluruhnya di subtotal Pekalongan 1.447 vs 1.284).
+  // Fallback hanya bila sel JML baris ringkasan kosong di sheet: isi dari
+  // jumlah JML baris anaknya, lalu hitung ulang belumBerstatus.
+  const isiJml = (r: HiRow, anak: HiRow[]) => {
+    if (r.jml == null && anak.length) r.jml = anak.reduce((a, x) => a + (x.jml ?? 0), 0);
+    if (r.jml != null) r.belumBerstatus = r.jml - ((r.kritis ?? 0) + (r.waspada ?? 0) + (r.aman ?? 0));
+  };
+  for (const u of ultgRows) isiJml(u, rows.filter((r) => r.ultg === u.ultg));
+  if (total) isiJml(total, ultgRows.length ? ultgRows : rows);
   return { block: { jenis, rows, ultgRows, total }, dates: starts.map((s) => s.tanggal) };
 }
 
@@ -951,4 +963,15 @@ export function parseHiTransmisi(grid: Grid): HiTransmisiData {
     span: span?.block ?? emptySpan,
     tren,
   };
+}
+
+/** Headline HI eksplisit ber-% untuk konteks Bot-BISA (angka snapshot
+ *  live, bukan hardcode) — dipakai halaman HI Transmisi dan builder
+ *  global assistant-global.ts supaya bunyinya identik. */
+export function hiHeadline(data: HiTransmisiData): string {
+  const t = data.tower.total;
+  const sp = data.span.total;
+  if (!t) return '';
+  const pct = (v: number | null | undefined) => (v == null ? '—' : `${fmtNum(v, 2)}%`);
+  return `HI Transmisi snapshot ${data.tanggal}: HI Tower ${pct(t.hi)} (KRITIS ${fmtNum(t.kritis)}, WASPADA ${fmtNum(t.waspada)}, AMAN ${fmtNum(t.aman)}, belum berstatus ${fmtNum(t.belumBerstatus)} dari ${fmtNum(t.jml)} tower), HI Span ${pct(sp?.hi)} (KRITIS ${fmtNum(sp?.kritis)}, WASPADA ${fmtNum(sp?.waspada)}, AMAN ${fmtNum(sp?.aman)} dari ${fmtNum(sp?.jml)} span).`;
 }

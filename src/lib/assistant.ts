@@ -93,7 +93,7 @@ const GLOBAL_KEYS: Record<AssistantContext['page'], string[]> = {
   kerawanan: ['totalTower', 'towerRawan', 'gangguanPetir', 'kritisMayor', 'perPhtTeratas'],
   gangguan: ['total', 'openUpt', 'overdue', 'perPenyebab'],
   pentanahan: ['totalDiukur', 'baik', 'buruk', 'persenRealisasi', 'belumDiukur', 'target', 'terburuk'],
-  'hi-transmisi': ['tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
+  'hi-transmisi': ['headline', 'tanggalSnapshot', 'hiTower', 'hiSpan', 'kritis', 'waspada', 'aman', 'belumBerstatus', 'totalTower', 'kritisSpan', 'waspadaSpan', 'amanSpan', 'totalSpan', 'hiPekalongan', 'hiLahat', 'phtTerendah'],
   ultg: ['bulan', 'totalGangguan', 'trip', 'reclose', 'penghantarTersering'],
   galeri: ['bulan', 'totalFoto', 'perBidang'],
 };

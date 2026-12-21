@@ -28,7 +28,7 @@
 // Presedensi gabungan ada di assistant.ts (buildGlobalSummary):
 // halaman yang sudah dikunjungi (filter aktif) > preload live > snapshot.
 import { fetchGrid, listTabs, MONTHS_LONG, MONTHS_SHORT, pentanahanTabs, SHEETS } from './sheets';
-import { buildPentanahanYear, pctOf, TEG_STATUSES } from './parsers';
+import { buildPentanahanYear, hiHeadline, pctOf, TEG_STATUSES } from './parsers';
 import type {
   GangguanRow, KerawananRow, NkoMonth, NkoRow, PenebanganRow,
   HiTransmisiData, PentanahanTower, PentanahanYearData, TegakanRow,
@@ -448,6 +448,7 @@ function buildHiTransmisi(src: PreloadSources): AssistantContext | null {
     page: 'hi-transmisi',
     filter: {},
     ringkasan: {
+      headline: hiHeadline(data),
       tanggalSnapshot: data.tanggal,
       hiTower: tot.hi,
       hiSpan: data.span.total?.hi ?? null,
@@ -456,10 +457,14 @@ function buildHiTransmisi(src: PreloadSources): AssistantContext | null {
       aman: tot.aman,
       belumBerstatus: tot.belumBerstatus,
       totalTower: tot.jml,
+      kritisSpan: data.span.total?.kritis ?? null,
+      waspadaSpan: data.span.total?.waspada ?? null,
+      amanSpan: data.span.total?.aman ?? null,
+      totalSpan: data.span.total?.jml ?? null,
       hiPekalongan: ultgHi('PEKALONGAN'),
       hiLahat: ultgHi('LAHAT'),
       phtTerendah,
-      catatan: 'HI% apa adanya dari sheet MONITORING HI TRANSMISI tab HI PER PHT (snapshot harian); belumBerstatus = total tower dikurangi KRITIS+WASPADA+AMAN.',
+      catatan: 'Kutip headline apa adanya termasuk tanda % dan rincian KRITIS/WASPADA/AMAN/belum berstatus. HI% apa adanya dari sheet MONITORING HI TRANSMISI tab HI PER PHT (snapshot harian); belumBerstatus = JML sheet dikurangi KRITIS+WASPADA+AMAN.',
     },
     sumber: ['HI PER PHT (MONITORING HI TRANSMISI)'],
     diakses: todayId(),
