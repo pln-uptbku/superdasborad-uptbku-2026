@@ -1,4 +1,4 @@
-import { cell, Grid, MONTHS_SHORT, monthIndex, num, num0, parseDate } from './sheets';
+import { cell, fmtNum, Grid, MONTHS_SHORT, monthIndex, num, num0, parseDate } from './sheets';
 
 /* ============================================================
  * KINERJA NKO — monthly tabs "1.JAN" … "12.DES"
@@ -814,4 +814,164 @@ export function parseRekapGangguan(grid: Grid): RekapGangguanRow[] {
     });
   }
   return out;
+}
+
+/* ============================================================
+ * HI TRANSMISI (NS) — sheet "MONITORING HI TRANSMISI UPT BENGKULU"
+ * tab HI PER PHT. Dua blok vertikal (TOWER lalu SPAN), masing-masing:
+ * header NO.|ULTG|PHT.|JML TOWER/SPAN lalu blok snapshot tanggal
+ * berurutan ke kanan (terbaru dulu), tiap blok 8 kolom:
+ * KRITIS WASPADA AMAN HI + SELISIH(KRITIS WASPADA AMAN HI).
+ * Snapshot baru disisipkan di kiri tiap hari sehingga blok bergeser —
+ * parser menemukan kolom dari nama header + label tanggal, bukan
+ * posisi tetap, dan hanya mengambil 15 blok pertama (terbaru + 14
+ * sebelumnya untuk tren). Baris: PHT (termasuk PLTU-PBAAI tanpa
+ * nomor/ULTG/JML), subtotal "ULTG PEKALONGAN/LAHAT", "TOTAL UPT
+ * BENGKULU". HI% ditampilkan apa adanya dari sheet (tidak dihitung
+ * ulang); "belum berstatus" = JML − (KRITIS+WASPADA+AMAN) turunan
+ * selisih (default rencana §5.3).
+ * ============================================================ */
+export interface HiSnap { kritis: number | null; waspada: number | null; aman: number | null; hi: number | null }
+export interface HiRow {
+  kind: 'pht' | 'ultg' | 'total';
+  no: string;
+  ultg: string;
+  pht: string;
+  jml: number | null;
+  /** Snapshot terbaru. */
+  kritis: number | null; waspada: number | null; aman: number | null; hi: number | null;
+  belumBerstatus: number | null;
+  /** Selisih HI (poin %) vs snapshot sebelumnya; null bila salah satu kosong. */
+  selisihHi: number | null;
+  snaps: HiSnap[];
+}
+export interface HiBlock {
+  jenis: 'TOWER' | 'SPAN';
+  rows: HiRow[]; // hanya baris PHT
+  ultgRows: HiRow[];
+  total: HiRow | null;
+}
+export interface HiTrendPoint { tanggal: string; tower: number | null; span: number | null; pekalongan: number | null; lahat: number | null }
+export interface HiTransmisiData {
+  tanggal: string; // label snapshot terbaru, mis. "18/12/2026"
+  tanggalPrev: string | null;
+  tower: HiBlock;
+  span: HiBlock;
+  tren: HiTrendPoint[]; // kronologis lama -> baru
+}
+
+const HI_MAX_SNAPSHOTS = 15;
+
+function parseHiBlock(grid: Grid, headerIdx: number): { block: HiBlock; dates: string[] } | null {
+  const header = grid[headerIdx] ?? [];
+  const find = (re: RegExp) => header.findIndex((c) => re.test(cell([c], 0)));
+  const noCol = find(/^NO\.?$/i);
+  const ultgCol = find(/^ULTG$/i);
+  const phtCol = find(/^PHT\.?$/i);
+  const jmlCol = find(/^JML\s+(TOWER|SPAN)$/i);
+  if (phtCol < 0 || jmlCol < 0) return null;
+  const jenis: 'TOWER' | 'SPAN' = /SPAN/i.test(cell(header, jmlCol)) ? 'SPAN' : 'TOWER';
+  // Blok snapshot: label tanggal d/m/yyyy di kanan JML; subheader baris
+  // berikutnya harus diawali KRITIS (penjaga terhadap tanggal lain).
+  const sub = grid[headerIdx + 1] ?? [];
+  const starts: { col: number; tanggal: string }[] = [];
+  for (let c = jmlCol + 1; c < header.length && starts.length < HI_MAX_SNAPSHOTS; c++) {
+    const v = cell(header, c);
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(v) && /^KRITIS$/i.test(cell(sub, c))) {
+      starts.push({ col: c, tanggal: v });
+    }
+  }
+  if (!starts.length) return null;
+  const rows: HiRow[] = [];
+  const ultgRows: HiRow[] = [];
+  let total: HiRow | null = null;
+  for (let r = headerIdx + 2; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    const pht = cell(row, phtCol);
+    const no = noCol >= 0 ? cell(row, noCol) : '';
+    const ultgRaw = ultgCol >= 0 ? cell(row, ultgCol) : '';
+    const isTotal = /^TOTAL/i.test(pht);
+    const ultgSub = [no, ultgRaw, pht].find((v) => /^ULTG\s+(PEKALONGAN|LAHAT)$/i.test(v));
+    if (!pht && !ultgSub) {
+      if (rows.length || total) break; // baris kosong sesudah blok = selesai
+      continue;
+    }
+    const snaps: HiSnap[] = starts.map(({ col }) => ({
+      kritis: num(cell(row, col)), waspada: num(cell(row, col + 1)),
+      aman: num(cell(row, col + 2)), hi: num(cell(row, col + 3)),
+    }));
+    const cur = snaps[0];
+    const jml = num(cell(row, jmlCol));
+    const berstatus = (cur.kritis ?? 0) + (cur.waspada ?? 0) + (cur.aman ?? 0);
+    const hiRow: HiRow = {
+      kind: isTotal ? 'total' : ultgSub ? 'ultg' : 'pht',
+      no,
+      ultg: ultgSub ? ultgSub.replace(/^ULTG\s+/i, '').toUpperCase() : ultgRaw.toUpperCase(),
+      pht: ultgSub && !pht ? ultgSub.toUpperCase() : pht,
+      jml,
+      kritis: cur.kritis, waspada: cur.waspada, aman: cur.aman, hi: cur.hi,
+      belumBerstatus: jml != null ? jml - berstatus : null,
+      selisihHi: cur.hi != null && snaps[1]?.hi != null ? Math.round((cur.hi - snaps[1].hi) * 100) / 100 : null,
+      snaps,
+    };
+    if (isTotal) { total = hiRow; break; }
+    if (ultgSub) ultgRows.push(hiRow); else rows.push(hiRow);
+  }
+  if (!rows.length && !total) return null;
+  // JML total/subtotal diambil apa adanya dari baris TOTAL/ULTG sheet
+  // (bukan jumlah baris PHT): selisihnya terhadap KRITIS+WASPADA+AMAN
+  // adalah "belum berstatus" (tower 18/12/2026: JML 2.424 vs berstatus
+  // 2.261 = 163, seluruhnya di subtotal Pekalongan 1.447 vs 1.284).
+  // Fallback hanya bila sel JML baris ringkasan kosong di sheet: isi dari
+  // jumlah JML baris anaknya, lalu hitung ulang belumBerstatus.
+  const isiJml = (r: HiRow, anak: HiRow[]) => {
+    if (r.jml == null && anak.length) r.jml = anak.reduce((a, x) => a + (x.jml ?? 0), 0);
+    if (r.jml != null) r.belumBerstatus = r.jml - ((r.kritis ?? 0) + (r.waspada ?? 0) + (r.aman ?? 0));
+  };
+  for (const u of ultgRows) isiJml(u, rows.filter((r) => r.ultg === u.ultg));
+  if (total) isiJml(total, ultgRows.length ? ultgRows : rows);
+  return { block: { jenis, rows, ultgRows, total }, dates: starts.map((s) => s.tanggal) };
+}
+
+export function parseHiTransmisi(grid: Grid): HiTransmisiData {
+  const blocks: { block: HiBlock; dates: string[] }[] = [];
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    if (row.some((c) => /^JML\s+(TOWER|SPAN)$/i.test(cell([c], 0))) && row.some((c) => /^PHT\.?$/i.test(cell([c], 0)))) {
+      const parsed = parseHiBlock(grid, r);
+      if (parsed) blocks.push(parsed);
+    }
+  }
+  const tower = blocks.find((b) => b.block.jenis === 'TOWER');
+  const span = blocks.find((b) => b.block.jenis === 'SPAN');
+  if (!tower) throw new Error('Blok TOWER tab HI PER PHT tidak ditemukan');
+  const emptySpan: HiBlock = { jenis: 'SPAN', rows: [], ultgRows: [], total: null };
+  const dates = tower.dates;
+  const ultgHi = (b: { block: HiBlock } | undefined, name: string, i: number) =>
+    b?.block.ultgRows.find((u) => u.ultg === name)?.snaps[i]?.hi ?? null;
+  const tren: HiTrendPoint[] = dates.map((tanggal, i) => ({
+    tanggal,
+    tower: tower.block.total?.snaps[i]?.hi ?? null,
+    span: span?.block.total?.snaps[i]?.hi ?? null,
+    pekalongan: ultgHi(tower, 'PEKALONGAN', i),
+    lahat: ultgHi(tower, 'LAHAT', i),
+  })).reverse();
+  return {
+    tanggal: dates[0] ?? '',
+    tanggalPrev: dates[1] ?? null,
+    tower: tower.block,
+    span: span?.block ?? emptySpan,
+    tren,
+  };
+}
+
+/** Headline HI eksplisit ber-% untuk konteks Bot-BISA (angka snapshot
+ *  live, bukan hardcode) — dipakai halaman HI Transmisi dan builder
+ *  global assistant-global.ts supaya bunyinya identik. */
+export function hiHeadline(data: HiTransmisiData): string {
+  const t = data.tower.total;
+  const sp = data.span.total;
+  if (!t) return '';
+  const pct = (v: number | null | undefined) => (v == null ? '—' : `${fmtNum(v, 2)}%`);
+  return `HI Transmisi snapshot ${data.tanggal}: HI Tower ${pct(t.hi)} (KRITIS ${fmtNum(t.kritis)}, WASPADA ${fmtNum(t.waspada)}, AMAN ${fmtNum(t.aman)}, belum berstatus ${fmtNum(t.belumBerstatus)} dari ${fmtNum(t.jml)} tower), HI Span ${pct(sp?.hi)} (KRITIS ${fmtNum(sp?.kritis)}, WASPADA ${fmtNum(sp?.waspada)}, AMAN ${fmtNum(sp?.aman)} dari ${fmtNum(sp?.jml)} span).`;
 }

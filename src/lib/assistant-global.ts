@@ -28,10 +28,10 @@
 // Presedensi gabungan ada di assistant.ts (buildGlobalSummary):
 // halaman yang sudah dikunjungi (filter aktif) > preload live > snapshot.
 import { fetchGrid, listTabs, MONTHS_LONG, MONTHS_SHORT, pentanahanTabs, SHEETS } from './sheets';
-import { buildPentanahanYear, pctOf, TEG_STATUSES } from './parsers';
+import { buildPentanahanYear, hiHeadline, pctOf, TEG_STATUSES } from './parsers';
 import type {
   GangguanRow, KerawananRow, NkoMonth, NkoRow, PenebanganRow,
-  PentanahanTower, PentanahanYearData, TegakanRow,
+  HiTransmisiData, PentanahanTower, PentanahanYearData, TegakanRow,
 } from './parsers';
 import { parseAset, parseRekap } from './ultg';
 import type { Ultg as UltgName } from './ultg';
@@ -46,7 +46,7 @@ type Page = AssistantContext['page'];
 /** Semua sumber DataProvider — di-ensure() saat panel bot dibuka (A). */
 export const ALL_SOURCE_KEYS: SourceKey[] = [
   'nko', 'tegakan', 'penebangan', 'kerawanan', 'kerawananMap',
-  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan',
+  'gangguan', 'rekapGangguan', 'galeri', 'pentanahan', 'hiTransmisi',
 ];
 
 /** Data sumber yang sudah termuat (status ok) — bahan builder sinkron. */
@@ -58,6 +58,7 @@ export interface PreloadSources {
   kerawananMap?: KerawananData;
   gangguan?: GangguanData;
   pentanahan?: PentanahanData;
+  hiTransmisi?: HiTransmisiData;
   galeri?: GaleriData;
 }
 
@@ -432,6 +433,44 @@ function buildPentanahan(src: PreloadSources): AssistantContext | null {
   };
 }
 
+
+function buildHiTransmisi(src: PreloadSources): AssistantContext | null {
+  const data = src.hiTransmisi;
+  if (!data || !data.tower.total) return null;
+  const tot = data.tower.total;
+  const ultgHi = (name: string) => data.tower.ultgRows.find((u) => u.ultg === name)?.hi ?? null;
+  const phtTerendah = [...data.tower.rows]
+    .filter((r) => r.hi != null)
+    .sort((a, b) => (a.hi ?? 0) - (b.hi ?? 0))
+    .slice(0, 5)
+    .map((r) => ({ pht: r.pht, hi: r.hi, kritis: r.kritis }));
+  return {
+    page: 'hi-transmisi',
+    filter: {},
+    ringkasan: {
+      headline: hiHeadline(data),
+      tanggalSnapshot: data.tanggal,
+      hiTower: tot.hi,
+      hiSpan: data.span.total?.hi ?? null,
+      kritis: tot.kritis,
+      waspada: tot.waspada,
+      aman: tot.aman,
+      belumBerstatus: tot.belumBerstatus,
+      totalTower: tot.jml,
+      kritisSpan: data.span.total?.kritis ?? null,
+      waspadaSpan: data.span.total?.waspada ?? null,
+      amanSpan: data.span.total?.aman ?? null,
+      totalSpan: data.span.total?.jml ?? null,
+      hiPekalongan: ultgHi('PEKALONGAN'),
+      hiLahat: ultgHi('LAHAT'),
+      phtTerendah,
+      catatan: 'Kutip headline apa adanya termasuk tanda % dan rincian KRITIS/WASPADA/AMAN/belum berstatus. HI% apa adanya dari sheet MONITORING HI TRANSMISI tab HI PER PHT (snapshot harian); belumBerstatus = JML sheet dikurangi KRITIS+WASPADA+AMAN.',
+    },
+    sumber: ['HI PER PHT (MONITORING HI TRANSMISI)'],
+    diakses: todayId(),
+  };
+}
+
 /** Bangun konteks preload sinkron untuk halaman yang sumbernya sudah siap. */
 export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Page, AssistantContext>> {
   const out: Partial<Record<Page, AssistantContext>> = {};
@@ -444,6 +483,7 @@ export function buildSyncPreloadContexts(src: PreloadSources): Partial<Record<Pa
   put('kerawanan', buildKerawanan(src));
   put('gangguan', buildGangguan(src));
   put('pentanahan', buildPentanahan(src));
+  put('hi-transmisi', buildHiTransmisi(src));
   return out;
 }
 

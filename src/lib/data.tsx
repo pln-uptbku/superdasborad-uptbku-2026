@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { FALLBACK_TABS, fetchGrid, fetchGridRange, listTabs, pentanahanTabs, SHEETS } from './sheets';
 import {
-  GangguanRow, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
-  buildPentanahan2024, buildPentanahanYear, parseGangguan, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
+  GangguanRow, HiTransmisiData, KerawananRow, NkoMonth, PenebanganRow, PentanahanData2024, PentanahanJadwalRow, PentanahanYearData, RekapGangguanRow, TegakanRow, TrendSeries,
+  buildPentanahan2024, buildPentanahanYear, parseGangguan, parseHiTransmisi, parseKerawanan, parseNkoTab, parsePenebangan, parsePentanahanJadwal, parseRekapGangguan, parseTegakan, parseTrend,
 } from './parsers';
 
 export interface NkoData { months: NkoMonth[] }
@@ -23,7 +23,7 @@ export interface PentanahanData {
   data2024: PentanahanData2024 | null;
 }
 
-type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData };
+type Sources = { nko: NkoData; tegakan: TegakanData; penebangan: PenebanganData; kerawanan: KerawananData; kerawananMap: KerawananData; gangguan: GangguanData; rekapGangguan: RekapGangguanData; galeri: GaleriData; pentanahan: PentanahanData; hiTransmisi: HiTransmisiData };
 export type SourceKey = keyof Sources;
 export interface SourceState<T> { status: 'idle' | 'loading' | 'ok' | 'error'; data?: T; error?: string; updatedAt?: Date }
 
@@ -139,10 +139,19 @@ const loaders: { [K in SourceKey]: () => Promise<Sources[K]> } = {
     if (!availableYears.length && !jadwal.length) throw new Error('Tab Pentanahan (ASESMEN/REALISASI/JADWAL/CHECKLIST) tidak ditemukan');
     return { years, availableYears, jadwal, jadwalYears, jadwalWarnings, data2024 };
   },
+  async hiTransmisi() {
+    // Tab HI PER PHT sangat lebar (snapshot harian menumpuk ke kanan,
+    // grid ribuan kolom; export penuh ~800 KB). Ambil range A1:DS63
+    // saja: blok TOWER+SPAN (63 baris) x 15 snapshot pertama (terbaru
+    // + 14 sebelumnya untuk tren) — terukur ~24 KB. Gid dari fallback
+    // terverifikasi, tanpa listTabs (pola kerawananMap).
+    const gid = FALLBACK_TABS[SHEETS.hiTransmisi][0].gid;
+    return parseHiTransmisi(await fetchGridRange(SHEETS.hiTransmisi, gid, 'A1:DS63'));
+  },
 };
 
 type State = { [K in SourceKey]: SourceState<Sources[K]> };
-const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' } };
+const initial: State = { nko: { status: 'idle' }, tegakan: { status: 'idle' }, penebangan: { status: 'idle' }, kerawanan: { status: 'idle' }, kerawananMap: { status: 'idle' }, gangguan: { status: 'idle' }, rekapGangguan: { status: 'idle' }, galeri: { status: 'idle' }, pentanahan: { status: 'idle' }, hiTransmisi: { status: 'idle' } };
 
 interface Ctx { state: State; ensure: (k: SourceKey) => void; refresh: (keys?: SourceKey[]) => void }
 const DataCtx = createContext<Ctx | null>(null);
