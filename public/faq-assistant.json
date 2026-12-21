@@ -1,1 +1,71 @@
-{"catatan":"FAQ terverifikasi AI Assistant — dikurasi admin (BangBoss) lewat commit, bukan otomatis dari jawaban model. Entri kedaluwarsa (berlaku_data) tidak dipakai. Lihat rencana-inkubasi-ai-agent.md §4 + Lampiran B.","diperbarui":"2026-12-15","entri":[{"berlaku_data":"2026-12","ditinjau":"2026-12-15","halaman":"dashboard","jawaban":"Data NKO terakhir adalah Desember 2026: NKO 110 = 102,20 dan NKO 100 = 97,68.","pola":["nko bulan ini berapa","nko desember berapa","nilai nko bulan ini","nko terakhir berapa"],"sumber":["NKO 12.DES"]}],"versi":1}
+{
+  "catatan": "FAQ terverifikasi AI Assistant — dikurasi admin (BangBoss) lewat commit, bukan otomatis dari jawaban model. Entri kedaluwarsa (berlaku_data) tidak dipakai. Lihat rencana-inkubasi-ai-agent.md §4 + Lampiran B.",
+  "diperbarui": "2026-12-21",
+  "entri": [
+    {
+      "berlaku_data": "2026-12",
+      "ditinjau": "2026-12-15",
+      "halaman": "dashboard",
+      "jawaban": "Data NKO terakhir adalah Desember 2026: NKO 110 = 102,20 dan NKO 100 = 97,68.",
+      "pola": [
+        "nko bulan ini berapa",
+        "nko desember berapa",
+        "nilai nko bulan ini",
+        "nko terakhir berapa"
+      ],
+      "sumber": [
+        "NKO 12.DES"
+      ]
+    },
+    {
+      "berlaku_data": "2026-12",
+      "ditinjau": "2026-12-21",
+      "halaman": "kerawanan",
+      "jawaban": "Tower rawan ada 1.001 tower dan tower kritis mayor 323, dari total 2.426 tower.",
+      "pola": [
+        "berapa tower rawan",
+        "tower rawan berapa",
+        "berapa tower kritis mayor",
+        "tower kritis mayor berapa",
+        "jumlah tower rawan"
+      ],
+      "sumber": [
+        "PETA KERAWANAN SUTT/SUTET SELURUH DATA"
+      ]
+    },
+    {
+      "berlaku_data": "2026-12",
+      "ditinjau": "2026-12-21",
+      "halaman": "pentanahan",
+      "jawaban": "Hasil pengukuran pentanahan 2026: BAIK 1.526 tower dan BURUK 897 tower, dari total 2.423 tower terukur (realisasi 100%).",
+      "pola": [
+        "berapa pentanahan baik",
+        "pentanahan baik berapa",
+        "berapa pentanahan buruk",
+        "hasil pentanahan berapa",
+        "pentanahan tahun ini berapa"
+      ],
+      "sumber": [
+        "REKAP PENGUKURAN PENTANAHAN ASESMEN PENTANAHAN 2026"
+      ]
+    },
+    {
+      "berlaku_data": "2026-12",
+      "ditinjau": "2026-12-21",
+      "halaman": "penebangan",
+      "jawaban": "Realisasi penebangan pohon 2026 sebanyak 5.458 pohon: ULTG Pekalongan 4.574 dan ULTG Lahat 884.",
+      "pola": [
+        "berapa pohon ditebang",
+        "penebangan pohon berapa",
+        "total penebangan berapa",
+        "berapa realisasi penebangan",
+        "realisasi penebangan pohon"
+      ],
+      "sumber": [
+        "ALL REALISASI PENEBANGAN POHON ULTG PEKALONGAN 2024-2026",
+        "ALL REALISASI PENEBANGAN POHON ULTG LAHAT 2024-2026"
+      ]
+    }
+  ],
+  "versi": 1
+}
